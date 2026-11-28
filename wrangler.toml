@@ -1,5 +1,5 @@
 # Cau hinh Cloudflare Pages cho ung dung khao sat
-name = "khaosat-ai"
+name = "aikhaosat"
 pages_build_output_dir = "public"
 compatibility_date = "2026-11-01"
 
