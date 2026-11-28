@@ -2,241 +2,189 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Phân tích kết quả</title>
-<link rel="stylesheet" href="/files.css">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phân tích kết quả – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-<script src="/shell.js"></script>
+<main><div id="view"></div></main>
+<script src="/assets/app.js"></script>
 <script src="/table.js"></script>
 <script>
-(async () => {
-  const { esc, api, post, sleep, mount } = KSApp;
-  const XLSX_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
-  const MAX_FILE = 5 * 1024 * 1024;
-  const SEV = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp" };
-  const RISK = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp", khong_ro: "Chưa đủ dữ liệu" };
-  const SENT = { tich_cuc: "tích cực", tieu_cuc: "tiêu cực", trung_lap: "trung lập" };
+const XLSX_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+const MAX_FILE = 5 * 1024 * 1024;
+let TOPICS = {}, CUR = null, TAB = "res", RUNNING = false;
 
-  const user = await mount("/analysis");
-  if (!user) return;
-  const main = document.getElementById("main");
-  const topics = (await api("/api/topics")).data;
-  let current = null, tab = "res", busy = false;
+const loadScript = (src) => new Promise((ok, no) => {
+  const s = document.createElement("script"); s.src = src; s.onload = ok;
+  s.onerror = () => no(new Error("Không tải được thư viện đọc Excel. Hãy kiểm tra kết nối mạng rồi thử lại."));
+  document.head.appendChild(s);
+});
 
-  const fmtDate = (t) => new Date(t * 1000).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
-  const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
-  const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("Không tải được thư viện đọc Excel. Hãy kiểm tra kết nối mạng.")); document.head.appendChild(s); });
-  const bar = (label, value, total, text) => `<div class="fx-bar"><span>${esc(label)}</span><span class="tr"><i style="width:${Math.min(100, pct(value, total))}%"></i></span><span class="v">${esc(text ?? `${value} (${pct(value, total)}%)`)}</span></div>`;
+// ------------------------------------------------------------ danh sach ----
+async function showList(errMsg) {
+  history.replaceState(null, "", "/analysis");
+  CUR = null;
+  const { items } = await api("/api/analysis");
+  $("view").innerHTML = `
+    <h1>Phân tích kết quả</h1>
+    <p class="muted" style="font-size:1rem">Tải lên file kết quả khảo sát (Excel) để hệ thống thống kê và AI phân tích giúp bạn.</p>
+    <div class="card">
+      <h2>1. Tải file kết quả lên</h2>
+      <div class="notice warn"><b>Chỉ nhận file Excel đúng mẫu:</b> dòng 1 là tiêu đề, ô A1 là <b>“Dấu thời gian”</b>, mỗi cột sau là một câu hỏi,
+        mỗi dòng là một người trả lời (file xuất từ Google Biểu mẫu). <a href="/mau-ket-qua-khao-sat.xlsx" download>Tải file mẫu</a></div>
+      <div class="dz" id="drop"><b>Bấm để chọn file hoặc kéo thả vào đây</b><span>.xlsx · tối đa 5 MB · 1.000 dòng · 50 câu hỏi</span></div>
+      <input type="file" id="file" accept=".xlsx,.xls" class="hidden">
+      <div class="err" id="upErr">${esc(errMsg || "")}</div>
+    </div>
+    <div class="card"><h2>Bản phân tích đã lưu</h2>
+      ${items.length ? items.map(i => `<div class="item"><div style="flex:1;min-width:240px">
+          <a class="tt" href="#${i.id}" data-open="${i.id}">${esc(i.title)}</a>
+          <div class="muted">${esc(i.filename)} · ${fmtInt(i.n)} phản hồi · ${i.questions} câu hỏi · Cập nhật ${fmtDate(i.updated)}</div></div>
+          <div class="row">${i.analyzed ? '<span class="badge published">Đã phân tích AI</span>' : '<span class="badge draft">Chưa phân tích AI</span>'}
+            <button class="danger small" data-del="${i.id}">Xóa</button></div></div>`).join("")
+        : '<p class="muted">Chưa có bản phân tích nào.</p>'}
+    </div>`;
+  const drop = $("drop"), input = $("file");
+  drop.onclick = () => input.click();
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
+  input.onchange = () => input.files[0] && upload(input.files[0]);
+  $("view").querySelectorAll("[data-open]").forEach(a => a.onclick = (e) => { e.preventDefault(); openAnalysis(a.dataset.open); });
+  $("view").querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    if (!confirm("Xóa bản phân tích này? Dữ liệu đã tải lên cũng bị xóa. Không thể hoàn tác.")) return;
+    await api(`/api/analysis/${b.dataset.del}/delete`, {});
+    showList();
+  });
+}
 
-  // ------------------------------------------------------------ danh sach ----
-  async function showList() {
-    history.replaceState(null, "", "/analysis");
-    current = null;
-    const r = await api("/api/analysis");
-    const items = r.data.items || [];
-    main.innerHTML = `
-      <h1>Phân tích kết quả</h1>
-      <p class="fx-sub">Tải lên file kết quả khảo sát (Excel) để AI thống kê và phân tích giúp bạn.</p>
-      <div class="fx-card">
-        <h2>1. Tải file kết quả lên</h2>
-        <div class="fx-warn"><b>Chỉ nhận file Excel đúng mẫu:</b> dòng 1 là tiêu đề, cột A là <b>“Dấu thời gian”</b>, mỗi cột sau là một câu hỏi, mỗi dòng là một người trả lời (file xuất từ Google Biểu mẫu).
-          <a href="/mau-ket-qua-khao-sat.xlsx" download>Tải file mẫu</a></div>
-        <div class="fx-drop" id="drop"><b>Bấm để chọn file hoặc kéo thả vào đây</b><span>.xlsx · tối đa 5 MB · 1.000 dòng · 50 câu hỏi</span></div>
-        <input type="file" id="file" accept=".xlsx,.xls" class="hidden">
-        <div id="upErr"></div>
-      </div>
-      <div class="fx-card"><h2>Bản phân tích đã lưu</h2>
-        ${items.length ? `<table class="fx-t"><thead><tr><th>Tên</th><th>Phản hồi</th><th>Câu hỏi</th><th>Trạng thái</th><th>Cập nhật</th><th></th></tr></thead><tbody>
-          ${items.map((i) => `<tr><td><a href="#${i.id}" data-open="${i.id}">${esc(i.title)}</a><div class="fx-mute">${esc(i.filename)}</div></td><td>${i.n}</td><td>${i.questions}</td>
-            <td>${i.analyzed ? '<span class="fx-pill ok">Đã phân tích AI</span>' : '<span class="fx-pill">Chưa phân tích AI</span>'}</td><td>${fmtDate(i.updated)}</td>
-            <td><button class="fx-btn danger" data-del="${i.id}">Xóa</button></td></tr>`).join("")}</tbody></table>`
-          : '<p class="fx-mute">Chưa có bản phân tích nào.</p>'}
-      </div>`;
-    const drop = main.querySelector("#drop"), input = main.querySelector("#file");
-    drop.onclick = () => input.click();
-    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
-    drop.ondragleave = () => drop.classList.remove("over");
-    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
-    input.onchange = () => input.files[0] && upload(input.files[0]);
-    main.querySelectorAll("[data-open]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); openAnalysis(a.dataset.open); }));
-    main.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
-      if (!confirm("Xóa bản phân tích này? Dữ liệu đã tải lên cũng bị xóa.")) return;
-      await api(`/api/analysis/${b.dataset.del}/delete`, { method: "POST", body: {} });
-      showList();
-    }));
-    document.documentElement.dataset.ready = "1";
-  }
+async function upload(file) {
+  const err = $("upErr"), drop = $("drop");
+  err.textContent = "";
+  if (!/\.(xlsx|xls)$/i.test(file.name)) { err.textContent = "Chỉ nhận file Excel (.xlsx) đúng mẫu. Hãy tải file mẫu ở trên."; return; }
+  if (file.size > MAX_FILE) { err.textContent = "File lớn hơn 5 MB. Hãy bớt dữ liệu hoặc tách thành nhiều file."; return; }
+  drop.innerHTML = '<b><span class="spinner"></span> Đang đọc file…</b>';
+  try {
+    if (!window.XLSX) await loadScript(XLSX_URL);
+    const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+    if (!rows.length || !KSTable.isTimestamp(rows[0][0])) throw new Error("File không đúng mẫu: ô A1 phải là “Dấu thời gian”. Hãy tải file mẫu và dán dữ liệu của bạn vào.");
+    const r = await api("/api/analysis", { filename: file.name, ...KSTable.encodeResult(rows) });
+    openAnalysis(r.id);
+  } catch (e) { showList(e.message); }
+}
 
-  async function upload(file) {
-    const err = main.querySelector("#upErr"), drop = main.querySelector("#drop");
-    const fail = (m) => { err.innerHTML = `<div class="fx-err">${esc(m)}</div>`; drop.classList.remove("hidden"); };
-    err.innerHTML = "";
-    if (!/\.(xlsx|xls)$/i.test(file.name)) return fail("Chỉ nhận file Excel (.xlsx) đúng mẫu. Hãy tải file mẫu ở trên.");
-    if (file.size > MAX_FILE) return fail("File lớn hơn 5 MB. Hãy bớt dữ liệu hoặc tách thành nhiều file.");
-    drop.innerHTML = '<b><span class="fx-spin"></span>Đang đọc file…</b>';
-    try {
-      if (!window.XLSX) await loadScript(XLSX_URL);
-      const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
-      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
-      if (!rows.length || !KSTable.isTimestamp(rows[0][0])) throw new Error("File không đúng mẫu: ô A1 phải là “Dấu thời gian”. Hãy tải file mẫu và dán dữ liệu của bạn vào.");
-      const r = await api("/api/analysis", { method: "POST", body: { filename: file.name, ...KSTable.encodeResult(rows) } });
-      if (!r.ok) throw new Error(r.data.error || "Không tải được file.");
-      openAnalysis(r.data.id);
-    } catch (e) {
-      await showList();
-      main.querySelector("#upErr").innerHTML = `<div class="fx-err">${esc(e.message)}</div>`;
-    }
-  }
+// ------------------------------------------------------------ chi tiet ----
+async function openAnalysis(id) {
+  try { CUR = await api(`/api/analysis/${id}`); } catch (e) { return showList(e.message); }
+  history.replaceState(null, "", "#" + id);
+  TAB = CUR.analysis ? "ai" : "res";
+  renderDetail();
+}
 
-  // ------------------------------------------------------------ chi tiet ----
-  async function openAnalysis(id) {
-    const r = await api(`/api/analysis/${id}`);
-    if (!r.ok) { await showList(); main.querySelector("#upErr").innerHTML = `<div class="fx-err">${esc(r.data.error || "Không mở được bản phân tích.")}</div>`; return; }
-    current = r.data;
-    history.replaceState(null, "", "#" + id);
-    tab = current.analysis ? "ai" : "res";
-    renderDetail();
-    document.documentElement.dataset.ready = "1";
-  }
+function resultsHtml(c) {
+  const themes = {};
+  (c.analysis?.stats || []).forEach(st => { if (st.themes) themes[st.id] = st; });
+  const qmap = Object.fromEntries(c.questions.map(q => [q.id, q]));
+  const sections = c.analysis?.sections || c.sections;
+  return renderSections(sections, false) + c.stats.map(st => {
+    const q = qmap[st.id], t = themes[st.id];
+    let body;
+    if (st.type === "open_text" && t?.themes?.length) {
+      body = t.themes.map(th => `<div class="theme"><div class="theme-head"><span><span class="code">${esc(th.code)}</span>${esc(th.name)}</span>
+        <span class="sent-${esc(th.sentiment)}" style="font-size:13px">${SENT[th.sentiment] || ""} · ${th.count} người</span></div>
+        ${th.examples.map(e => `<div class="quote">“${esc(e)}”</div>`).join("")}</div>`).join("");
+    } else body = renderStat(st);
+    return `<div class="qc"><div class="qh"><small><span class="code">${esc(st.id)}</span>${TYPE_LABEL[st.type]} · ${st.answered} trả lời${q?.group ? " · " + esc(q.group) : ""}</small></div>
+      <h3>${esc(st.question)}</h3>${body}</div>`;
+  }).join("");
+}
 
-  function statCard(st, q, themes) {
-    const g = q?.group ? `<div class="g">${esc(q.group)}</div>` : "";
-    let body = "";
-    if (st.counts) {
-      body = Object.entries(st.counts).map(([o, c]) => bar(o, c, st.answered)).join("");
-    } else if (st.type === "nps") {
-      body = `<p><b>NPS ${st.nps}</b> · TB ${st.mean}/10 · ủng hộ ${st.groups.promoters}, trung lập ${st.groups.passives}, phản đối ${st.groups.detractors}</p>`;
-    } else if (st.distribution) {
-      body = `<p><b>Trung bình ${st.mean}/5</b> <span class="fx-mute">(1 = ${esc(st.scale[0])}, 5 = ${esc(st.scale[1])})</span></p>` +
-        Object.entries(st.distribution).map(([k, v]) => bar(`${k} điểm`, v, st.answered)).join("");
-    } else {
-      body = themes?.length
-        ? themes.map((t) => `<div><b>${esc(t.name)}</b> <span class="fx-pill">${esc(SENT[t.sentiment] || "")}</span> <span class="fx-mute">${t.count} người · ${esc(t.code || "")}</span>
-            <div class="fx-mute">${esc(t.description)}</div>${(t.examples || []).slice(0, 2).map((e) => `<div class="fx-quote">“${esc(e)}”</div>`).join("")}</div>`).join("<hr style='border:0;border-top:1px solid var(--fx-line)'>")
-        : (st.texts || []).slice(0, 5).map((t) => `<div class="fx-quote">${esc(t)}</div>`).join("") + `<div class="fx-mute">${st.answered} câu trả lời. Chạy phân tích AI để nhóm theo chủ đề.</div>`;
-    }
-    return `<div class="fx-q" id="qc-${esc(st.id)}">${g}<h4>${esc(st.id)}. ${esc(st.question)} <span class="fx-mute">· ${st.answered} người trả lời</span></h4>${body}</div>`;
-  }
+function renderDetail() {
+  const c = CUR, a = c.analysis;
+  const seg = c.questions.filter(q => q.type === "single_choice" || q.type === "dropdown");
+  const kinds = {}; c.questions.forEach(q => { kinds[q.type] = (kinds[q.type] || 0) + 1; });
+  $("view").innerHTML = `
+    <p><a href="#" id="back">← Tất cả bản phân tích</a></p>
+    <h1>${esc(c.title)}</h1>
+    <p class="muted">${esc(c.filename)} · Tải lên ${fmtDate(c.created)}</p>
+    <div class="stat-grid" style="margin-bottom:1rem">
+      <div class="stat"><div class="label">Phản hồi</div><div class="kpi">${fmtInt(c.n)}</div></div>
+      <div class="stat"><div class="label">Câu hỏi nhận diện được</div><div class="kpi">${c.questions.length}</div></div>
+      ${c.sections.length ? `<div class="stat"><div class="label">Phần (nhóm câu)</div><div class="kpi">${c.sections.length}</div></div>` : ""}
+      <div class="stat"><div class="label">Cột bị bỏ qua</div><div class="kpi">${c.skipped.length}</div></div></div>
+    ${c.skipped.length || c.notes.length ? `<div class="notice"><b>Lưu ý khi đọc file</b><ul style="margin:.3rem 0 0;padding-left:1.2rem">
+      ${c.skipped.map(s => `<li>Bỏ qua cột “${esc(s.header)}”: ${esc(s.reason)}.</li>`).join("")}${c.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
+    <div class="card noprint"><h2>2. Phân tích bằng AI</h2>
+      <p class="muted">Đã nhận diện: ${Object.entries(kinds).map(([k, v]) => `${v} câu ${esc((TYPE_LABEL[k] || k).toLowerCase())}`).join(", ")}. Hãy xem tab “Kết quả” để kiểm tra số liệu trước khi phân tích.</p>
+      <div class="grid2"><div><label for="title">Tên bản phân tích</label><input type="text" id="title" maxlength="200" value="${esc(c.title)}"></div>
+        <div><label for="topic">Loại khảo sát</label><select id="topic">${Object.entries(TOPICS).map(([k, v]) => `<option value="${esc(k)}" ${k === c.topic ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div></div>
+      <label for="purpose">Mục đích khảo sát <small>(giúp AI hiểu bối cảnh)</small></label>
+      <textarea id="purpose" maxlength="1000" placeholder="Vd. Tìm hiểu mức độ nhạy cảm với giá gạo của hộ gia đình ở TP.HCM">${esc(c.purpose)}</textarea>
+      <div class="grid2"><div><label for="decision">Quyết định cần đưa ra <small>(không bắt buộc)</small></label><input type="text" id="decision" maxlength="500" value="${esc(c.decision)}"></div>
+        <div><label for="segment">So sánh theo nhóm <small>(không bắt buộc)</small></label><select id="segment"><option value="">Không so sánh</option>
+          ${seg.map(q => `<option value="${esc(q.id)}">${esc(q.question.slice(0, 80))}</option>`).join("")}</select></div></div>
+      <div class="actions"><button id="run">${a ? "✨ Phân tích lại bằng AI" : "✨ Phân tích bằng AI"}</button><span class="spacer"></span><button class="danger small" id="del">Xóa bản phân tích</button></div>
+      <div id="progress" class="muted"></div><div class="err" id="err"></div></div>
+    <div class="stab noprint"><button data-tab="res" class="${TAB === "res" ? "active" : ""}">Kết quả</button><button data-tab="ai" class="${TAB === "ai" ? "active" : ""}">Phân tích AI</button>
+      <span class="spacer"></span><button id="print">In / Lưu PDF</button></div>
+    <div id="tabRes" class="${TAB === "res" ? "" : "hidden"}">${resultsHtml(c)}</div>
+    <div id="tabAi" class="${TAB === "ai" ? "" : "hidden"}"></div>`;
+  if (a) renderReport($("tabAi"), a);
+  else $("tabAi").innerHTML = '<div class="card empty"><p>Chưa có phân tích AI. Bấm “Phân tích bằng AI” ở trên.</p></div>';
+  $("back").onclick = (e) => { e.preventDefault(); showList(); };
+  $("print").onclick = () => window.print();
+  $("view").querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { TAB = b.dataset.tab; renderDetail(); });
+  $("run").onclick = runAnalysis;
+  $("del").onclick = async () => {
+    if (!confirm("Xóa bản phân tích này? Dữ liệu đã tải lên cũng bị xóa. Không thể hoàn tác.")) return;
+    await api(`/api/analysis/${c.id}/delete`, {});
+    showList();
+  };
+}
 
-  function sectionsBlock(sections) {
-    if (!sections || !sections.length) return "";
-    return `<div class="fx-card"><h2>Điểm trung bình theo phần</h2><p class="fx-mute">Trung bình các câu thang 1–5 trong từng phần.</p>
-      ${sections.map((s) => `<div id="qc-${esc(s.code)}">${bar(`${s.code}. ${s.name}`, s.mean, 5, `${s.mean}/5 · ${s.items} câu`)}</div>`).join("")}</div>`;
-  }
-
-  const evid = (list) => (list || []).map((c) => `<a class="fx-ev" href="#qc-${esc(c)}" data-ev="${esc(c)}">${esc(c)}</a>`).join("");
-  const items = (list) => (list && list.length ? `<ul class="fx-list">${list.map((i) => `<li>${esc(i.text)}${i.severity ? ` <span class="fx-pill ${esc(i.severity)}">${esc(SEV[i.severity] || "")}</span>` : ""}${evid(i.evidence)}</li>`).join("")}</ul>` : '<p class="fx-mute">Không có.</p>');
-
-  function report(a) {
-    const s = a.summary;
-    const seg = a.segments;
-    return `
-      ${s.note ? `<div class="fx-warn">${esc(s.note)}</div>` : ""}
-      <div class="fx-card"><h2>Tóm tắt</h2><p>${esc(s.summary)}</p>
-        ${a.decision ? `<p class="fx-mute">Quyết định cần đưa ra: ${esc(a.decision)}</p>` : ""}</div>
-      ${s.retention_risk ? `<div class="fx-card"><h2>Nguy cơ nghỉ việc: <span class="fx-pill ${esc(s.retention_risk.level)}">${esc(RISK[s.retention_risk.level] || "")}</span></h2><p>${esc(s.retention_risk.reason)} ${evid(s.retention_risk.evidence)}</p></div>` : ""}
-      <div class="fx-card"><h2>Điểm nổi bật</h2>${items(s.highlights)}</div>
-      <div class="fx-card"><h2>Vấn đề cần chú ý</h2>${items(s.issues)}</div>
-      <div class="fx-card"><h2>Điểm tích cực</h2>${items(s.positives)}</div>
-      ${s.notable && s.notable.length ? `<div class="fx-card"><h2>Ý kiến đáng chú ý</h2>${items(s.notable)}</div>` : ""}
-      <div class="fx-card"><h2>Đề xuất</h2>${items(s.recommendations)}</div>
-      ${s.quick_actions && s.quick_actions.length ? `<div class="fx-card"><h2>Việc nên làm ngay (30 ngày)</h2>${items(s.quick_actions)}</div>` : ""}
-      ${seg ? `<div class="fx-card"><h2>So sánh theo nhóm</h2><p class="fx-mute">${esc(seg.question)} — chỉ so sánh nhóm có từ ${seg.min_group} người.</p>
-        <table class="fx-t"><thead><tr><th>Nhóm</th><th>Số người</th><th>Điểm TB các câu thang 1–5</th></tr></thead><tbody>
-        ${seg.groups.map((g) => { const v = Object.values(g.means).filter((x) => x !== null); return `<tr><td>${esc(g.group)}</td><td>${g.n}</td><td>${g.enough && v.length ? (v.reduce((x, y) => x + y, 0) / v.length).toFixed(2) : '<span class="fx-mute">Ít người, chỉ tham khảo</span>'}</td></tr>`; }).join("")}</tbody></table></div>` : ""}
-      ${s.limitations ? `<div class="fx-card"><h2>Hạn chế của dữ liệu</h2><p>${esc(s.limitations)}</p></div>` : ""}
-      <p class="fx-mute">Phân tích lúc ${fmtDate(a.at)} · mô hình ${esc(a.provider)}/${esc(a.model)} · ${a.n} phản hồi. Số liệu do hệ thống tính; AI chỉ viết nhận xét dựa trên số liệu đó.</p>`;
-  }
-
-  function renderDetail() {
-    const c = current, a = c.analysis;
-    const segCandidates = c.questions.filter((q) => q.type === "single_choice" || q.type === "dropdown");
-    const counts = {};
-    c.questions.forEach((q) => (counts[q.type_label] = (counts[q.type_label] || 0) + 1));
-    const themesByQ = {};
-    (a?.stats || []).forEach((st) => { if (st.themes) themesByQ[st.id] = st.themes; });
-    const qmap = Object.fromEntries(c.questions.map((q) => [q.id, q]));
-    main.innerHTML = `
-      <p><a href="#" id="back">← Tất cả bản phân tích</a></p>
-      <h1>${esc(c.title)}</h1>
-      <p class="fx-sub">${esc(c.filename)} · ${fmtDate(c.created)}</p>
-      <div class="fx-kpis"><div class="fx-kpi"><b>${c.n}</b><span>Phản hồi</span></div><div class="fx-kpi"><b>${c.questions.length}</b><span>Câu hỏi được nhận diện</span></div>
-        ${(c.sections || []).length ? `<div class="fx-kpi"><b>${c.sections.length}</b><span>Phần (nhóm câu)</span></div>` : ""}
-        <div class="fx-kpi"><b>${c.skipped.length}</b><span>Cột bị bỏ qua</span></div></div>
-      ${c.skipped.length || c.notes.length ? `<div class="fx-note"><b>Lưu ý khi đọc file</b><ul class="fx-list">
-        ${c.skipped.map((s) => `<li>Bỏ qua cột “${esc(s.header)}”: ${esc(s.reason)}.</li>`).join("")}${c.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
-      <div class="fx-card fx-noprint"><h2>2. Phân tích bằng AI</h2>
-        <p class="fx-mute">Đã nhận diện: ${Object.entries(counts).map(([k, v]) => `${v} câu ${esc(k)}`).join(", ")}. Hãy kiểm tra các số liệu ở tab “Kết quả” trước khi phân tích.</p>
-        <div class="fx-row"><div><label class="fx-l" for="title">Tên bản phân tích</label><input class="fx-in" id="title" maxlength="200" value="${esc(c.title)}"></div>
-          <div><label class="fx-l" for="topic">Loại khảo sát</label><select class="fx-in" id="topic">${Object.entries(topics).map(([k, v]) => `<option value="${esc(k)}" ${k === c.topic ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div></div>
-        <label class="fx-l" for="purpose">Mục đích khảo sát <span class="fx-mute">(giúp AI hiểu bối cảnh)</span></label>
-        <textarea class="fx-in" id="purpose" maxlength="1000" placeholder="Vd. Tìm hiểu mức độ nhạy cảm với giá gạo của hộ gia đình ở TP.HCM">${esc(c.purpose)}</textarea>
-        <div class="fx-row"><div><label class="fx-l" for="decision">Quyết định cần đưa ra từ kết quả <span class="fx-mute">(không bắt buộc)</span></label><input class="fx-in" id="decision" maxlength="500" value="${esc(c.decision)}"></div>
-          <div><label class="fx-l" for="segment">So sánh theo nhóm <span class="fx-mute">(không bắt buộc)</span></label><select class="fx-in" id="segment"><option value="">Không so sánh</option>
-            ${segCandidates.map((q) => `<option value="${esc(q.id)}">${esc(q.question.slice(0, 80))}</option>`).join("")}</select></div></div>
-        <p><button class="fx-btn pri" id="run">${a ? "Phân tích lại bằng AI" : "Phân tích bằng AI"}</button> <span class="fx-mute" id="quota"></span>
-          <button class="fx-btn danger" id="del" style="float:right">Xóa</button></p>
-        <div id="progress"></div></div>
-      <div class="fx-tabs fx-noprint"><button data-tab="res" class="${tab === "res" ? "on" : ""}">Kết quả</button><button data-tab="ai" class="${tab === "ai" ? "on" : ""}">Phân tích AI</button>
-        <span style="flex:1"></span><button id="print">In / Lưu PDF</button></div>
-      <div id="tabRes" class="${tab === "res" ? "" : "hidden"}">${sectionsBlock(a?.sections || c.sections)}<div class="fx-card">${c.stats.map((st) => statCard(st, qmap[st.id], themesByQ[st.id])).join("")}</div></div>
-      <div id="tabAi" class="${tab === "ai" ? "" : "hidden"}">${a ? report(a) : '<div class="fx-card"><p class="fx-mute">Chưa có phân tích AI. Bấm “Phân tích bằng AI” ở trên.</p></div>'}</div>`;
-    main.querySelector("#back").onclick = (e) => { e.preventDefault(); showList(); };
-    main.querySelector("#print").onclick = () => print();
-    main.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; renderDetail(); }));
-    main.querySelector("#run").onclick = runAnalysis;
-    main.querySelector("#del").onclick = async () => {
-      if (!confirm("Xóa bản phân tích này? Dữ liệu đã tải lên cũng bị xóa.")) return;
-      await api(`/api/analysis/${c.id}/delete`, { method: "POST", body: {} });
-      showList();
-    };
-    main.querySelectorAll("[data-ev]").forEach((l) => (l.onclick = (e) => {
-      const el = document.getElementById("qc-" + l.dataset.ev);
-      e.preventDefault();
-      if (el) { tab = "res"; main.querySelector("#tabRes").classList.remove("hidden"); main.querySelector("#tabAi").classList.add("hidden"); el.scrollIntoView({ behavior: "smooth", block: "center" }); }
-    }));
-    api("/api/my/quota").then((r) => { const q = r.data.ana; const el = main.querySelector("#quota"); if (el && q) el.textContent = q.limit === null ? "" : `Hôm nay đã dùng ${q.used}/${q.limit} lượt phân tích.`; });
-  }
-
-  async function runAnalysis() {
-    if (busy) return;
-    busy = true;
-    const btn = main.querySelector("#run"), prog = main.querySelector("#progress");
-    btn.disabled = true;
-    const set = (t) => (prog.innerHTML = `<div class="fx-note"><span class="fx-spin"></span>${esc(t)}</div>`);
-    const onWait = (s, label) => set(`${label || "AI"} đang giới hạn tốc độ, tự động thử lại sau ${s} giây…`);
-    const t0 = Date.now();
-    try {
-      const v = (id) => main.querySelector("#" + id).value;
-      const meta = { title: v("title"), topic: v("topic"), purpose: v("purpose"), decision: v("decision") };
+async function runAnalysis() {
+  if (RUNNING) return;
+  RUNNING = true;
+  const c = CUR, prog = $("progress"), t0 = Date.now();
+  $("err").textContent = "";
+  const set = (t) => { prog.innerHTML = `<span class="spinner"></span> ${esc(t)}`; };
+  try {
+    await busy($("run"), "Đang phân tích…", async () => {
+      const meta = { title: $("title").value, topic: $("topic").value, purpose: $("purpose").value, decision: $("decision").value };
+      const segment = $("segment").value || null;
       set("Đang chuẩn bị…");
-      const st = await post(`/api/analysis/${current.id}/start`, meta, onWait);
+      const st = await api(`/api/analysis/${c.id}/start`, meta);
       const themes = {};
       let usage = { tokens: 0, calls: 0, waited: 0 };
-      let i = 0;
-      for (const qid of st.open_questions) {
-        i++;
-        const q = current.questions.find((x) => x.id === qid);
-        set(`Đang nhóm ý kiến mở (${i}/${st.open_questions.length}): ${q ? q.question.slice(0, 60) : qid}`);
-        const t = await post(`/api/analysis/${current.id}/themes`, { run: st.run, qid }, onWait);
-        themes[qid] = { themes: t.themes, no_content: t.no_content };
-        usage = { tokens: usage.tokens + (t.usage?.tokens || 0), calls: usage.calls + (t.usage?.calls || 0), waited: usage.waited + (t._waited || 0) };
+      for (const [i, qid] of st.open_questions.entries()) {
+        const q = c.questions.find(x => x.id === qid);
+        set(`Đang nhóm ý kiến mở (${i + 1}/${st.open_questions.length}): ${q ? q.question.slice(0, 60) : qid}`);
+        const { r, waited } = await aiStep(`/api/analysis/${c.id}/themes`, { run: st.run, qid }, set);
+        themes[qid] = { themes: r.themes, no_content: r.no_content };
+        usage = { tokens: usage.tokens + (r.usage?.tokens || 0), calls: usage.calls + (r.usage?.calls || 0), waited: usage.waited + waited };
       }
       set("Đang viết phân tích tổng hợp…");
-      await post(`/api/analysis/${current.id}/summary`, { run: st.run, themes, segment: v("segment") || null, decision: meta.decision,
-        usage: { ...usage, seconds: (Date.now() - t0) / 1000 } }, onWait);
-      busy = false;
-      tab = "ai";
-      await openAnalysis(current.id);
-    } catch (e) {
-      busy = false;
-      btn.disabled = false;
-      prog.innerHTML = `<div class="fx-err">${esc(e.message)}</div>`;
-    }
+      const { waited } = await aiStep(`/api/analysis/${c.id}/summary`, { run: st.run, themes, segment, decision: meta.decision,
+        usage: { ...usage, seconds: Math.round((Date.now() - t0) / 1000) } }, set);
+      usage.waited += waited;
+    });
+    RUNNING = false;
+    TAB = "ai";
+    await openAnalysis(c.id);
+  } catch (e) {
+    RUNNING = false;
+    prog.textContent = "";
+    $("err").textContent = e.message;
   }
+}
 
-  window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (/^[a-f0-9]{10}$/.test(h) && (!current || current.id !== h)) openAnalysis(h); });
+(async () => {
+  await initPage({ active: "analysis", requireLogin: true, sidebar: "analysis" });
+  TOPICS = await api("/api/topics");
   const h = location.hash.slice(1);
   if (/^[a-f0-9]{10}$/.test(h)) openAnalysis(h); else showList();
 })();
