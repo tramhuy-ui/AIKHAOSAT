@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tải file khảo sát lên</title>
+<link rel="stylesheet" href="/files.css">
+</head>
+<body>
+<script src="/shell.js"></script>
+<script src="/table.js"></script>
+<script>
+(async () => {
+  const { esc, api, post, mount } = KSApp;
+  const CDN = "https://cdnjs.cloudflare.com/ajax/libs/";
+  const LIBS = {
+    xlsx: CDN + "xlsx/0.18.5/xlsx.full.min.js",
+    mammoth: CDN + "mammoth/1.6.0/mammoth.browser.min.js",
+    pdf: CDN + "pdf.js/3.11.174/pdf.min.js",
+  };
+  const PDF_WORKER = CDN + "pdf.js/3.11.174/pdf.worker.min.js";
+  const MAX_FILE = 10 * 1024 * 1024;
+  const MAX_CHARS = 15000; // khop gioi han o server
+
+  const user = await mount("/import");
+  if (!user) return;
+  const main = document.getElementById("main");
+  const loaded = {};
+  const loadScript = (name) => (loaded[name] ||= new Promise((ok, no) => {
+    const s = document.createElement("script"); s.src = LIBS[name]; s.onload = ok;
+    s.onerror = () => { delete loaded[name]; no(new Error("Không tải được thư viện đọc file. Hãy kiểm tra kết nối mạng rồi thử lại.")); };
+    document.head.appendChild(s);
+  }));
+
+  // ---- Doc file thanh van ban (chay tren trinh duyet, server khong nhan file goc) ----
+  async function extractText(file) {
+    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    if (["txt", "md", "csv"].includes(ext)) return file.text();
+    const buf = await file.arrayBuffer();
+    if (ext === "docx") {
+      await loadScript("mammoth");
+      return (await mammoth.extractRawText({ arrayBuffer: buf })).value;
+    }
+    if (ext === "xlsx" || ext === "xls") {
+      await loadScript("xlsx");
+      const wb = XLSX.read(buf, { type: "array" });
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+      return KSTable.sheetToText(rows, MAX_CHARS);
+    }
+    if (ext === "pdf") {
+      await loadScript("pdf");
+      pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER;
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      let out = "";
+      for (let p = 1; p <= Math.min(pdf.numPages, 30) && out.length < MAX_CHARS * 2; p++) {
+        const content = await (await pdf.getPage(p)).getTextContent();
+        out += content.items.map((i) => i.str + (i.hasEOL ? "\n" : " ")).join("") + "\n";
+      }
+      return out;
+    }
+    throw new Error(`Chưa hỗ trợ định dạng .${ext}. Hãy dùng Word (.docx), PDF, Excel (.xlsx), .txt hoặc .csv.`);
+  }
+
+  let text = "", fileName = "";
+  main.innerHTML = `
+    <h1>Tải file khảo sát lên</h1>
+    <p class="fx-sub">Tải một file có sẵn câu hỏi, AI sẽ tự chuyển thành bản khảo sát nháp để bạn kiểm tra và chỉnh sửa trước khi đăng.</p>
+    <div class="fx-card">
+      <div class="fx-note">Hỗ trợ: <b>Word (.docx)</b>, <b>PDF có chữ</b>, <b>Excel (.xlsx)</b> (bảng câu hỏi hoặc file kết quả đúng mẫu), <b>.txt</b>, <b>.csv</b>. Tối đa 10 MB. PDF dạng ảnh scan chưa đọc được.</div>
+      <div class="fx-drop" id="drop"><b>Bấm để chọn file hoặc kéo thả vào đây</b><span>docx · pdf · xlsx · txt · csv</span></div>
+      <input type="file" id="file" accept=".docx,.pdf,.xlsx,.xls,.txt,.md,.csv" class="hidden">
+      <div id="msg"></div>
+    </div>
+    <div class="fx-card hidden" id="preview">
+      <h2>Nội dung AI sẽ đọc</h2>
+      <p class="fx-mute" id="meta"></p>
+      <pre id="sample" style="white-space:pre-wrap;max-height:240px;overflow:auto;background:var(--fx-bg);border-radius:8px;padding:10px;font:13px/1.5 ui-monospace,monospace;margin:0 0 12px"></pre>
+      <button class="fx-btn pri" id="go">Tạo khảo sát bằng AI</button> <span class="fx-mute" id="quota"></span>
+      <div id="progress"></div>
+    </div>`;
+  const $ = (s) => main.querySelector(s);
+  const drop = $("#drop"), input = $("#file");
+  drop.onclick = () => input.click();
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) pick(e.dataTransfer.files[0]); };
+  input.onchange = () => input.files[0] && pick(input.files[0]);
+
+  async function pick(file) {
+    const msg = $("#msg"), prev = $("#preview");
+    msg.innerHTML = ""; prev.classList.add("hidden");
+    if (file.size > MAX_FILE) { msg.innerHTML = '<div class="fx-err">File lớn hơn 10 MB.</div>'; return; }
+    msg.innerHTML = '<div class="fx-note"><span class="fx-spin"></span>Đang đọc file…</div>';
+    try {
+      const raw = (await extractText(file)).replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+      if (raw.length < 20) throw new Error("Không đọc được chữ trong file này (file trống hoặc là ảnh scan). Hãy dùng file có chữ.");
+      text = raw.slice(0, MAX_CHARS); fileName = file.name;
+      msg.innerHTML = "";
+      $("#meta").textContent = `${file.name} · ${raw.length.toLocaleString("vi-VN")} ký tự` + (raw.length > MAX_CHARS ? ` (AI chỉ đọc ${MAX_CHARS.toLocaleString("vi-VN")} ký tự đầu)` : "");
+      $("#sample").textContent = text.slice(0, 1200) + (text.length > 1200 ? "\n…" : "");
+      prev.classList.remove("hidden");
+      $("#progress").innerHTML = "";
+      api("/api/my/quota").then((r) => { const q = r.data.gen; if (q && q.limit !== null) $("#quota").textContent = `Hôm nay đã dùng ${q.used}/${q.limit} lượt AI tạo khảo sát.`; });
+    } catch (e) { msg.innerHTML = `<div class="fx-err">${esc(e.message)}</div>`; }
+  }
+
+  $("#go").onclick = async () => {
+    const btn = $("#go"), prog = $("#progress");
+    btn.disabled = true;
+    const set = (t) => (prog.innerHTML = `<div class="fx-note"><span class="fx-spin"></span>${esc(t)}</div>`);
+    set("AI đang đọc file và tạo câu hỏi…");
+    try {
+      const r = await post("/api/surveys/import", { filename: fileName, text }, (s, label) => set(`${label || "AI"} đang giới hạn tốc độ, tự động thử lại sau ${s} giây…`));
+      prog.innerHTML = `<div class="fx-note"><b>Đã tạo bản nháp “${esc(r.title)}” với ${r.questions} câu hỏi.</b>
+        ${r.truncated ? "<br>File dài nên AI chỉ đọc phần đầu." : ""}${r.truncated_questions ? "<br>Chỉ giữ 50 câu đầu tiên." : ""}<br>Đang mở trình soạn để bạn kiểm tra…</div>`;
+      setTimeout(() => (location.href = "/edit?id=" + r.id), 900);
+    } catch (e) {
+      btn.disabled = false;
+      prog.innerHTML = `<div class="fx-err">${esc(e.message)}</div>`;
+    }
+  };
+  document.documentElement.dataset.ready = "1";
+})();
+</script>
+</body>
+</html>
