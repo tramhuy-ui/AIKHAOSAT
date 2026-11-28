@@ -275,11 +275,27 @@ export function computeSegments(questions, responses, stats, segQid) {
     scale_questions: numQs.map(st => ({ id: st.id, question: st.question, type: st.type })), groups };
 }
 
+// Diem trung binh theo "phan" (nhom cau co chung tien to, vd. "Phan A. ..."): chi cho cau thang 1-5, tinh bang code
+export function computeSections(questions, stats) {
+  const groups = new Map();
+  questions.forEach((q, i) => {
+    const st = stats[i];
+    if (!q.group || (q.type !== "scale" && q.type !== "rating") || st?.mean === null || st?.mean === undefined) return;
+    if (!groups.has(q.group)) groups.set(q.group, []);
+    groups.get(q.group).push(st.mean);
+  });
+  const out = [];
+  for (const [name, means] of groups) {
+    if (means.length >= 2) out.push({ code: `S${out.length + 1}`, name, items: means.length, mean: mean(means) });
+  }
+  return out.length >= 2 ? out : [];
+}
+
 const LABELS = { single_choice: "chọn 1", multiple_choice: "chọn nhiều", dropdown: "chọn 1 từ danh sách", scale: "thang 1-5",
   rating: "đánh giá 1-5 sao", nps: "NPS 0-10", open_text: "câu hỏi mở" };
 const SENT = { tich_cuc: "tích cực", tieu_cuc: "tiêu cực", trung_lap: "trung lập" };
 
-export function describeStats(stats, n, segments) {
+export function describeStats(stats, n, segments, sections) {
   const lines = [`Tổng số người trả lời: ${n} (mỗi người ≈ ${(100 / n).toFixed(1)}%).`,
     `Ngưỡng "nổi bật": chủ đề/lựa chọn có từ ${notableThreshold(n)} người trở lên.`];
   for (const st of stats) {
@@ -301,6 +317,10 @@ export function describeStats(stats, n, segments) {
         lines.push(`   - [${t.code}] ${t.name} (${SENT[t.sentiment]}): ${t.count} người (${Math.round(100 * t.count / n)}%) — ${t.description}.${ex}`);
       }
     }
+  }
+  if (sections?.length) {
+    lines.push("\nĐIỂM TRUNG BÌNH THEO PHẦN (trung bình các câu thang 1-5 trong phần):");
+    for (const sec of sections) lines.push(`   - [${sec.code}] ${sec.name}: TB ${sec.mean}/5 (${sec.items} câu)`);
   }
   if (segments) {
     const ok = segments.groups.filter(g => g.enough);
@@ -365,6 +385,7 @@ export async function summarize(ctx, llm, survey, responses, themesByQ, decision
     delete st.texts;
   }
   const segments = segQid ? computeSegments(survey.questions, responses, stats, segQid) : null;
+  const sections = computeSections(survey.questions, stats);
   const purpose = survey.purpose || `${survey.title}. ${survey.description}`.trim();
   const hr = isHrTopic(survey.topic);
 
@@ -374,7 +395,7 @@ export async function summarize(ctx, llm, survey, responses, themesByQ, decision
 Quyết định cần đưa ra từ kết quả: ${decision || "không nêu"}
 
 KẾT QUẢ (đã tính chính xác):
-${describeStats(stats, n, segments)}
+${describeStats(stats, n, segments, sections)}
 
 Hãy viết:
 - summary: 3-5 câu tóm tắt kết quả chung${decision ? ", hướng vào quyết định cần đưa ra" : ""}.
@@ -387,13 +408,13 @@ Hãy viết:
 ${hr ? `\nĐây là khảo sát NHÂN SỰ, mục tiêu cuối cùng là giữ chân nhân viên. Viết thêm:
 - retention_risk: mức nguy cơ nghỉ việc chung (cao/trung_binh/thap) dựa trên các câu liên quan (ý định gắn bó, eNPS, mức hài lòng, căng thẳng, lý do muốn rời đi...). "reason": 1-2 câu giải thích kèm con số; nếu có nhóm (đủ ${MIN_GROUP} người) nguy cơ cao hơn hẳn thì nêu ra. Nếu khảo sát không có câu nào liên quan thì level = "khong_ro".
 - quick_actions: 2-4 việc cụ thể làm được ngay trong 30 ngày tới, ưu tiên vấn đề nghiêm trọng nhất. Khác với recommendations (dài hạn).
-` : ""}Mỗi mục trong highlights/issues/positives/notable/recommendations${hr ? "/quick_actions và retention_risk" : ""} có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3") hoặc mã chủ đề (vd. "C1"). Không có bằng chứng thì không viết mục đó.
+` : ""}Mỗi mục trong highlights/issues/positives/notable/recommendations${hr ? "/quick_actions và retention_risk" : ""} có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3"), mã chủ đề (vd. "C1")${sections.length ? ' hoặc mã phần (vd. "S1")' : ""}. Không có bằng chứng thì không viết mục đó.
 Nếu dữ liệu không đủ để kết luận điều gì, hãy nói rõ "không đủ dữ liệu".`;
   let summary = await llmJson(ctx, llm, system, user, hr ? HR_SUMMARY_SCHEMA : SUMMARY_SCHEMA, { temperature: 0.2 });
-  const valid = [...stats.map(st => st.id), ...stats.flatMap(st => (st.themes || []).map(t => t.code))];
+  const valid = [...stats.map(st => st.id), ...stats.flatMap(st => (st.themes || []).map(t => t.code)), ...sections.map(s => s.code)];
   summary = cleanSummary(summary, valid, hr);
   if (n < 5) summary.note = `Chỉ có ${n} câu trả lời, kết quả chỉ mang tính tham khảo.`;
   else if (n < 30) summary.note = `Mẫu nhỏ (${n} người): không nên khái quát cho toàn bộ đối tượng.`;
   return { at: Date.now() / 1000, provider: llm.provider, model: llm.model, n, threshold: notableThreshold(n),
-    decision, hr, stats, segments, summary };
+    decision, hr, stats, segments, sections, summary };
 }
