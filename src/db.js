@@ -96,6 +96,16 @@ export const SCHEMA = [
      owner_id INTEGER NOT NULL, scope TEXT NOT NULL, period TEXT NOT NULL,
      data TEXT NOT NULL, created INTEGER NOT NULL,
      PRIMARY KEY (owner_id, scope, period))`,
+  // ---- Phan tich ket qua tu file Excel/CSV do nguoi dung tai len ----
+  `CREATE TABLE IF NOT EXISTS datasets (
+     id TEXT PRIMARY KEY,
+     owner_id INTEGER NOT NULL,
+     name TEXT NOT NULL,
+     data TEXT NOT NULL,                        -- {questions, responses, purpose, decision, ...} da chuan hoa
+     analysis TEXT,                             -- ket qua phan tich AI gan nhat (JSON)
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_datasets_owner ON datasets (owner_id)`,
 ];
 
 // Cot them sau khi da co du lieu that (ALTER TABLE neu thieu)
