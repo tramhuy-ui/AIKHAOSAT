@@ -8,6 +8,8 @@ import { TOPICS, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPu
 import { config, listModels, LLMError, WaitSignal } from "./llm.js";
 import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
 import { TEMPLATES } from "./templates.js";
+import { importSurveyFromText } from "./import.js";
+import { handleDatasets } from "./datasets.js";
 import { googleEnabled, googleStart, googleCallback, redirect } from "./google.js";
 import { handleFeedback } from "./feedback.js";
 
@@ -400,6 +402,31 @@ async function route(request, env) {
     });
     await addUsage(db, user.id, "gen", 1, usage.tokens);
     return json({ ...out, quota: await quotaInfo(db, env, user) });
+  }
+
+  // Tai file khao sat (Word/Excel/PDF/txt, da trich chu o trinh duyet) -> AI tao ban nhap khao sat
+  if (path === "/api/ai/import" && method === "POST") {
+    await assertQuota(db, env, user, "gen");
+    const b = await readJson(request, 1024 * 1024);
+    const usage = { tokens: 0, calls: 0 };
+    const out = await importSurveyFromText({ db, cfg, usage }, llm, { text: b.text, filename: b.filename });
+    await addUsage(db, user.id, "gen", 1, usage.tokens);
+    const meta = validateMeta({ title: out.title, description: out.description, topic: out.topic, purpose: out.description,
+      questions: out.questions, anonymous: !!b.anonymous });
+    const id = randomHex(5);
+    await db.prepare(`INSERT INTO surveys (id, owner_id, title, description, topic, anonymous, purpose, questions, search_text, root_id, created, updated)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, user.id, meta.title, meta.description, meta.topic, meta.anonymous, meta.purpose, JSON.stringify(meta.questions),
+        searchNorm(`${meta.title} ${meta.description}`), id, now(), now()).run();
+    return json({ id, title: meta.title, source: out.source, truncated: out.truncated, questions: meta.questions.length, quota: await quotaInfo(db, env, user) });
+  }
+
+  // Phan tich ket qua tu file Excel/CSV (src/datasets.js)
+  if (path === "/api/datasets" || path.startsWith("/api/datasets/")) {
+    return handleDatasets({ request, env, url, path, method, db, cfg, llm, user,
+      quota: { assert: (u, kind) => assertQuota(db, env, u, kind), add: (userId, kind, count, tokens) => addUsage(db, userId, kind, count, tokens),
+        info: (u) => quotaInfo(db, env, u) },
+      runs: { check: (runId, s, u) => checkRun(db, runId, s, u), step: (run, u, fn) => runStep(db, run, u, fn) } });
   }
 
   if (path === "/api/surveys" && method === "POST") {
