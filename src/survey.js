@@ -8,7 +8,7 @@ const MAX_ANSWER_CHARS = 300; // cat y kien qua dai truoc khi gui LLM
 export const MIN_GROUP = 8;   // nhom < 8 nguoi: chi hien so lieu, khong ket luan
 
 // ------------------------------------------------------ AI goi y cau hoi ----
-export const SUGGEST_SCHEMA = {
+const SUGGEST_SCHEMA = {
   type: "object",
   properties: {
     title: { type: "string" },
@@ -60,11 +60,7 @@ Hãy tạo đúng ${count} câu hỏi theo các quy tắc:
 "title": tiêu đề ngắn. "description": 1-2 câu giới thiệu khảo sát cho người trả lời (nêu rõ khảo sát ẩn danh nếu phù hợp).
 "topic": chủ đề phù hợp nhất, một trong: ${topics}.`;
   const out = await llmJson(ctx, llm, system, user, SUGGEST_SCHEMA, { temperature: 0.7 });
-  return normalizeSuggestion(out);
-}
 
-// Lam sach ket qua AI (dung chung cho "AI goi y" va "nhap khao sat tu file")
-export function normalizeSuggestion(out) {
   const questions = [];
   for (const q of out.questions || []) {
     const text = String(q.question || "").trim();
@@ -90,28 +86,16 @@ export function computeStats(questions, responses) {
   return questions.map(q => {
     const vals = responses.filter(r => q.id in r).map(r => r[q.id]);
     const item = { id: q.id, question: q.question, type: q.type, answered: vals.length };
-    if (q.group) item.group = q.group;
     if (CHOICE_TYPES.includes(q.type)) {
       const counts = Object.fromEntries(q.options.map(o => [o, 0]));
       for (const v of vals) for (const o of (Array.isArray(v) ? v : [v])) counts[o] = (counts[o] || 0) + 1;
       item.counts = counts;
     } else if (q.type === "scale" || q.type === "rating") {
-      // Mac dinh thang 1-5; khao sat nhap tu file co the co thang khac (1-7, 1-10, 0-10...)
-      const lo = Number.isInteger(q.min) ? q.min : 1, hi = Number.isInteger(q.max) ? q.max : 5;
-      const dist = {};
-      for (let k = lo; k <= hi; k++) dist[k] = 0;
-      for (const v of vals) if (v in dist) dist[v] += 1;
+      const dist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+      for (const v of vals) dist[v] += 1;
       item.distribution = dist;
-      item.min = lo; item.max = hi;
       item.mean = mean(vals);
-      item.top2 = vals.length ? Math.round(100 * vals.filter(v => v >= hi - 1).length / vals.length) : null; // % o 2 muc cao nhat
-      item.scale = q.type === "scale" ? q.scale || ["Rất thấp", "Rất cao"] : [`${lo} sao`, `${hi} sao`];
-    } else if (q.type === "number") {
-      // So lieu lien tuc (tuoi, thu nhap, so luong...) - chi co khi nhap tu file
-      const sorted = [...vals].sort((a, b) => a - b), k = sorted.length;
-      item.mean = mean(vals);
-      item.median = k ? (k % 2 ? sorted[(k - 1) / 2] : Math.round(((sorted[k / 2 - 1] + sorted[k / 2]) / 2) * 100) / 100) : null;
-      item.low = k ? sorted[0] : null; item.high = k ? sorted[k - 1] : null;
+      item.scale = q.type === "scale" ? q.scale || ["Rất thấp", "Rất cao"] : ["1 sao", "5 sao"];
     } else if (q.type === "nps") {
       const dist = Object.fromEntries([...Array(11).keys()].map(k => [k, 0]));
       for (const v of vals) dist[v] += 1;
@@ -277,151 +261,29 @@ const SEVERITY_ORDER = { cao: 0, trung_binh: 1, thap: 2 };
 
 export const notableThreshold = (n) => Math.max(n < 20 ? 2 : 3, Math.ceil(0.1 * n));
 
-// ---- Kiem dinh thong ke (tinh bang code): ANOVA 1 chieu, he so Cronbach's alpha ----
-function lgamma(x) {
-  const c = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5];
-  let y = x, t = x + 5.5;
-  t -= (x + 0.5) * Math.log(t);
-  let ser = 1.000000000190015;
-  for (const k of c) ser += k / ++y;
-  return -t + Math.log(2.5066282746310005 * ser / x);
-}
-function betacf(x, a, b) {
-  const TINY = 1e-30;
-  let c = 1, d = 1 - (a + b) * x / (a + 1);
-  if (Math.abs(d) < TINY) d = TINY;
-  d = 1 / d;
-  let h = d;
-  for (let m = 1; m <= 200; m++) {
-    const m2 = 2 * m;
-    let aa = m * (b - m) * x / ((a + m2 - 1) * (a + m2));
-    d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
-    c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
-    d = 1 / d; h *= d * c;
-    aa = -(a + m) * (a + b + m) * x / ((a + m2) * (a + m2 + 1));
-    d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
-    c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
-    d = 1 / d;
-    const del = d * c;
-    h *= del;
-    if (Math.abs(del - 1) < 3e-12) break;
-  }
-  return h;
-}
-function betaInc(x, a, b) { // I_x(a, b)
-  if (x <= 0) return 0;
-  if (x >= 1) return 1;
-  const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
-  return x < (a + 1) / (a + b + 2) ? bt * betacf(x, a, b) / a : 1 - bt * betacf(1 - x, b, a) / b;
-}
-
-// groups: [[so, so, ...], ...] -> { F, p } hoac null neu khong du du lieu
-export function anova(groups) {
-  const gs = groups.filter(g => g.length > 0);
-  const k = gs.length, N = gs.reduce((a, g) => a + g.length, 0);
-  if (k < 2 || N - k < 1) return null;
-  const grand = gs.flat().reduce((a, b) => a + b, 0) / N;
-  let ssb = 0, ssw = 0;
-  for (const g of gs) {
-    const m = g.reduce((a, b) => a + b, 0) / g.length;
-    ssb += g.length * (m - grand) ** 2;
-    for (const v of g) ssw += (v - m) ** 2;
-  }
-  if (ssw === 0) return ssb === 0 ? null : { F: Infinity, p: 0 };
-  const d1 = k - 1, d2 = N - k, F = (ssb / d1) / (ssw / d2);
-  return { F: Math.round(F * 100) / 100, p: Math.min(1, Math.max(0, betaInc(d2 / (d2 + d1 * F), d2 / 2, d1 / 2))) };
-}
-
-const variance = (a) => { const m = a.reduce((x, y) => x + y, 0) / a.length; return a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1); };
-
-// Cronbach's alpha cho cac cau cung thang do (chi tinh tren nguoi tra loi du ca nhom)
-export function cronbach(ids, responses) {
-  const cases = responses.filter(r => ids.every(id => typeof r[id] === "number"));
-  if (ids.length < 3 || cases.length < 10) return { alpha: null, n: cases.length };
-  const sumVar = ids.reduce((a, id) => a + variance(cases.map(r => r[id])), 0);
-  const total = variance(cases.map(r => ids.reduce((a, id) => a + r[id], 0)));
-  if (!(total > 0)) return { alpha: null, n: cases.length };
-  return { alpha: Math.round((ids.length / (ids.length - 1)) * (1 - sumVar / total) * 100) / 100, n: cases.length };
-}
-
-// Nhom cau hoi (vd. "Phan A", "Phan B" tu Google Forms): diem TB = TB cac cau cung thang do + Cronbach's alpha
-export function computeGroups(questions, responses) {
-  const by = new Map();
-  for (const q of questions) {
-    if (!q.group || !(q.type === "scale" || q.type === "rating")) continue;
-    const key = `${q.group}|${q.min ?? 1}|${q.max ?? 5}`;
-    if (!by.has(key)) by.set(key, { name: q.group, min: q.min ?? 1, max: q.max ?? 5, items: [] });
-    by.get(key).items.push(q.id);
-  }
-  const out = [];
-  for (const g of by.values()) {
-    if (g.items.length < 2) continue;
-    const itemMeans = g.items.map(id => mean(responses.filter(r => id in r).map(r => r[id]))).filter(v => v !== null);
-    const { alpha, n } = cronbach(g.items, responses);
-    out.push({ code: `G${out.length + 1}`, name: g.name, items: g.items, k: g.items.length, min: g.min, max: g.max,
-      mean: mean(itemMeans), alpha, alpha_n: n });
-  }
-  return out;
-}
-
-export function computeSegments(questions, responses, stats, segQid, groups = []) {
+export function computeSegments(questions, responses, stats, segQid) {
   const q = questions.find(q => q.id === segQid && (q.type === "single_choice" || q.type === "dropdown"));
   if (!q) return null;
   const numQs = stats.filter(st => NUMERIC_TYPES.includes(st.type));
-  const segs = q.options.map(opt => {
+  const groups = q.options.map(opt => {
     const members = responses.filter(r => r[segQid] === opt);
     const means = {};
     for (const st of numQs) means[st.id] = mean(members.filter(r => st.id in r).map(r => r[st.id]));
-    const construct_means = {};
-    for (const g of groups) {
-      const ms = g.items.map(id => mean(members.filter(r => id in r).map(r => r[id]))).filter(v => v !== null);
-      construct_means[g.code] = mean(ms);
-    }
-    return { group: opt, n: members.length, means, construct_means, enough: members.length >= MIN_GROUP, members };
+    return { group: opt, n: members.length, means, enough: members.length >= MIN_GROUP };
   });
-  // ANOVA chi tren cac nhom du nguoi; p chua hieu chinh da so sanh
-  const ok = segs.filter(g => g.enough);
-  const tests = [];
-  if (ok.length >= 2) {
-    for (const st of numQs) {
-      const t = anova(ok.map(g => g.members.filter(r => st.id in r).map(r => r[st.id])));
-      if (t) tests.push({ id: st.id, F: t.F, p: Math.round(t.p * 1000) / 1000 });
-    }
-    for (const g of groups) {
-      const t = anova(ok.map(sg => sg.members.map(r => {
-        const v = g.items.map(id => r[id]).filter(x => typeof x === "number");
-        return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-      }).filter(x => x !== null)));
-      if (t) tests.push({ id: g.code, F: t.F, p: Math.round(t.p * 1000) / 1000 });
-    }
-  }
-  const groupsOut = segs.map(({ members, ...rest }) => rest);
   return { qid: segQid, question: q.question, min_group: MIN_GROUP,
-    scale_questions: numQs.map(st => ({ id: st.id, question: st.question, type: st.type })), groups: groupsOut, tests };
+    scale_questions: numQs.map(st => ({ id: st.id, question: st.question, type: st.type })), groups };
 }
 
-const LABELS = { single_choice: "chọn 1", multiple_choice: "chọn nhiều", dropdown: "chọn 1 từ danh sách", scale: "thang điểm",
-  rating: "đánh giá theo sao", nps: "NPS 0-10", number: "số liệu", open_text: "câu hỏi mở" };
+const LABELS = { single_choice: "chọn 1", multiple_choice: "chọn nhiều", dropdown: "chọn 1 từ danh sách", scale: "thang 1-5",
+  rating: "đánh giá 1-5 sao", nps: "NPS 0-10", open_text: "câu hỏi mở" };
 const SENT = { tich_cuc: "tích cực", tieu_cuc: "tiêu cực", trung_lap: "trung lập" };
 
-// segments: 1 doi tuong (kieu cu) hoac mang cac doi tuong; groups: ket qua computeGroups
-export function describeStats(stats, n, segments, groups = []) {
-  const segList = Array.isArray(segments) ? segments : segments ? [segments] : [];
-  const gcode = new Map(groups.map(g => [`${g.name}`, g.code]));
+export function describeStats(stats, n, segments) {
   const lines = [`Tổng số người trả lời: ${n} (mỗi người ≈ ${(100 / n).toFixed(1)}%).`,
     `Ngưỡng "nổi bật": chủ đề/lựa chọn có từ ${notableThreshold(n)} người trở lên.`];
-  if (groups.length) {
-    lines.push(`\nNHÓM CÂU HỎI (điểm TB nhóm = trung bình điểm TB các câu trong nhóm; α = hệ số tin cậy Cronbach):`);
-    for (const g of groups) {
-      const a = g.alpha === null ? "không đủ dữ liệu để tính α" : `α = ${g.alpha} (tính trên ${g.alpha_n} người trả lời đủ cả nhóm)`;
-      lines.push(`   [${g.code}] ${g.name}: ${g.k} câu, thang ${g.min}-${g.max}, TB nhóm ${g.mean}/${g.max}; ${a}`);
-    }
-  }
-  let prevGroup, prevScale;
   for (const st of stats) {
     const a = st.answered;
-    if (st.group && st.group !== prevGroup) lines.push(`\n### ${gcode.get(st.group) ? `[${gcode.get(st.group)}] ` : ""}${st.group}`);
-    prevGroup = st.group;
     const head = `\n[${st.id}] ${st.question} (${LABELS[st.type]}, ${a} người trả lời`;
     if (st.counts) {
       lines.push(head + ")");
@@ -429,16 +291,9 @@ export function describeStats(stats, n, segments, groups = []) {
     } else if (st.type === "nps") {
       lines.push(head + "; 0 = chắc chắn không, 10 = chắc chắn có)");
       lines.push(`   Điểm NPS ${st.nps} (ủng hộ 9-10: ${st.groups.promoters}, trung lập 7-8: ${st.groups.passives}, phản đối 0-6: ${st.groups.detractors}); TB ${st.mean}/10`);
-    } else if (st.type === "number") {
-      lines.push(head + ")");
-      lines.push(`   Trung bình ${st.mean}; trung vị ${st.median}; nhỏ nhất ${st.low}; lớn nhất ${st.high}`);
     } else if (st.distribution) {
-      // Mot dong / cau (gon): chi in nhan thang khi doi thang do so voi cau truoc
-      const key = `${st.min}|${st.max}|${st.scale.join("|")}`;
-      const lab = key !== prevScale ? `; ${st.min} = ${st.scale[0]}, ${st.max} = ${st.scale[1]}` : "";
-      prevScale = key;
-      lines.push(`[${st.id}] ${st.question.slice(0, 160)} (${a} người${lab}): TB ${st.mean}/${st.max}; ${st.top2 ?? 0}% ở 2 mức cao nhất; ` +
-        Object.entries(st.distribution).filter(([, v]) => v > 0).map(([k, v]) => `${k}:${v}`).join(", "));
+      lines.push(head + `; 1 = ${st.scale[0]}, 5 = ${st.scale[1]})`);
+      lines.push(`   Trung bình ${st.mean}/5; phân bố: ` + Object.entries(st.distribution).map(([k, v]) => `${k}đ: ${v}`).join(", "));
     } else {
       lines.push(head + (st.no_content ? `; ${st.no_content} người không góp ý cụ thể)` : ")"));
       for (const t of st.themes || []) {
@@ -447,21 +302,11 @@ export function describeStats(stats, n, segments, groups = []) {
       }
     }
   }
-  for (const segments of segList) {
+  if (segments) {
     const ok = segments.groups.filter(g => g.enough);
-    lines.push(`\nSO SÁNH THEO NHÓM (theo [${segments.qid}] ${segments.question}), chỉ tính nhóm có từ ${MIN_GROUP} người:`);
+    lines.push(`\nSO SÁNH THEO NHÓM (theo [${segments.qid}]), chỉ tính nhóm có từ ${MIN_GROUP} người:`);
     if (ok.length >= 2 && segments.scale_questions.length) {
-      // Co nhom cau hoi -> so sanh theo diem nhom cho gon; khong thi so sanh tung cau
-      for (const g of ok) {
-        const src = groups.length ? g.construct_means : g.means;
-        lines.push(`   - ${g.group} (n=${g.n}): ` + Object.entries(src).filter(([, v]) => v !== null).map(([k, v]) => `[${k}] TB ${v}`).join("; "));
-      }
-      const sig = (segments.tests || []).filter(t => t.p < 0.05).sort((x, y) => x.p - y.p).slice(0, 6);
-      const mean_of = (g, id) => (id.startsWith("G") ? g.construct_means[id] : g.means[id]);
-      lines.push(sig.length
-        ? `   Khác biệt có ý nghĩa thống kê (ANOVA, p<0.05; p chưa hiệu chỉnh khi so sánh nhiều câu): ` +
-          sig.map(t => `[${t.id}] p=${t.p} (${ok.map(g => `${g.group.slice(0, 28)}: ${mean_of(g, t.id)}`).join("; ")})`).join("\n     ")
-        : `   Không có khác biệt có ý nghĩa thống kê (ANOVA, p<0.05) giữa các nhóm này.`);
+      for (const g of ok) lines.push(`   - ${g.group} (n=${g.n}): ` + Object.entries(g.means).filter(([, v]) => v !== null).map(([k, v]) => `[${k}] TB ${v}`).join("; "));
     } else {
       lines.push(`   Không đủ nhóm có từ ${MIN_GROUP} người để so sánh → KHÔNG kết luận về khác biệt giữa các nhóm.`);
     }
@@ -519,10 +364,7 @@ export async function summarize(ctx, llm, survey, responses, themesByQ, decision
     st.no_content = t.no_content;
     delete st.texts;
   }
-  const groups = computeGroups(survey.questions, responses);
-  const segIds = (Array.isArray(segQid) ? segQid : segQid ? [segQid] : []).slice(0, 4);
-  const segList = segIds.map(id => computeSegments(survey.questions, responses, stats, id, groups)).filter(Boolean);
-  const segments = segList[0] || null; // giu tuong thich: giao dien cu chi doc "segments"
+  const segments = segQid ? computeSegments(survey.questions, responses, stats, segQid) : null;
   const purpose = survey.purpose || `${survey.title}. ${survey.description}`.trim();
   const hr = isHrTopic(survey.topic);
 
@@ -532,7 +374,7 @@ export async function summarize(ctx, llm, survey, responses, themesByQ, decision
 Quyết định cần đưa ra từ kết quả: ${decision || "không nêu"}
 
 KẾT QUẢ (đã tính chính xác):
-${describeStats(stats, n, segList, groups)}
+${describeStats(stats, n, segments)}
 
 Hãy viết:
 - summary: 3-5 câu tóm tắt kết quả chung${decision ? ", hướng vào quyết định cần đưa ra" : ""}.
@@ -546,12 +388,12 @@ ${hr ? `\nĐây là khảo sát NHÂN SỰ, mục tiêu cuối cùng là giữ c
 - retention_risk: mức nguy cơ nghỉ việc chung (cao/trung_binh/thap) dựa trên các câu liên quan (ý định gắn bó, eNPS, mức hài lòng, căng thẳng, lý do muốn rời đi...). "reason": 1-2 câu giải thích kèm con số; nếu có nhóm (đủ ${MIN_GROUP} người) nguy cơ cao hơn hẳn thì nêu ra. Nếu khảo sát không có câu nào liên quan thì level = "khong_ro".
 - quick_actions: 2-4 việc cụ thể làm được ngay trong 30 ngày tới, ưu tiên vấn đề nghiêm trọng nhất. Khác với recommendations (dài hạn).
 ` : ""}Mỗi mục trong highlights/issues/positives/notable/recommendations${hr ? "/quick_actions và retention_risk" : ""} có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3") hoặc mã chủ đề (vd. "C1"). Không có bằng chứng thì không viết mục đó.
-${groups.length ? `\nNếu có NHÓM CÂU HỎI [G…]: nhận xét điểm TB từng nhóm (cao/thấp so với nhau) và độ tin cậy α (α ≥ 0.7: tốt; 0.6-0.7: chấp nhận được; < 0.6: thấp, nên thận trọng khi diễn giải; có thể do câu hỏi đảo chiều). Có thể dùng mã nhóm (vd. "G1") làm bằng chứng.\n` : ""}${segList.length ? `\nKhi so sánh giữa các nhóm: CHỈ kết luận có khác biệt khi dữ liệu ghi "có ý nghĩa thống kê (p<0.05)"; nếu không có thì nói chưa thấy khác biệt có ý nghĩa. Nhắc rằng p chưa hiệu chỉnh khi so sánh nhiều câu.\n` : ""}Nếu dữ liệu không đủ để kết luận điều gì, hãy nói rõ "không đủ dữ liệu".`;
+Nếu dữ liệu không đủ để kết luận điều gì, hãy nói rõ "không đủ dữ liệu".`;
   let summary = await llmJson(ctx, llm, system, user, hr ? HR_SUMMARY_SCHEMA : SUMMARY_SCHEMA, { temperature: 0.2 });
-  const valid = [...stats.map(st => st.id), ...groups.map(g => g.code), ...stats.flatMap(st => (st.themes || []).map(t => t.code))];
+  const valid = [...stats.map(st => st.id), ...stats.flatMap(st => (st.themes || []).map(t => t.code))];
   summary = cleanSummary(summary, valid, hr);
   if (n < 5) summary.note = `Chỉ có ${n} câu trả lời, kết quả chỉ mang tính tham khảo.`;
   else if (n < 30) summary.note = `Mẫu nhỏ (${n} người): không nên khái quát cho toàn bộ đối tượng.`;
   return { at: Date.now() / 1000, provider: llm.provider, model: llm.model, n, threshold: notableThreshold(n),
-    decision, hr, stats, segments, segments_all: segList, groups, summary };
+    decision, hr, stats, segments, summary };
 }
