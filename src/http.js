@@ -14,10 +14,10 @@ export function json(data, status = 200, headers = {}) {
 }
 
 // Chi nhan JSON: form gui cheo trang khong gui duoc JSON -> chong CSRF
-export async function readJson(request) {
+export async function readJson(request, max = MAX_BODY) {
   if (!(request.headers.get("content-type") || "").includes("application/json")) throw new HttpError(415, "Yêu cầu phải là JSON.");
   const text = await request.text();
-  if (text.length > MAX_BODY) throw new HttpError(413, "Dữ liệu quá lớn.");
+  if (text.length > max) throw new HttpError(413, "Dữ liệu quá lớn.");
   try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, "JSON không hợp lệ."); }
 }
 
