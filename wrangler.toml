@@ -1,0 +1,25 @@
+# Cau hinh Cloudflare Pages cho ung dung khao sat
+name = "khaosat-ai"
+pages_build_output_dir = "public"
+compatibility_date = "2026-11-01"
+
+[vars]
+LLM_PROVIDER = "groq"
+GROQ_MODEL = "openai/gpt-oss-120b"
+GEMINI_MODEL = "gemini-flash-latest"
+# Han muc AI mac dinh moi nguoi / ngay (admin chinh rieng tung nguoi duoc)
+QUOTA_GEN = "10"
+QUOTA_ANA = "5"
+
+# Database D1 da tao bang: npx wrangler d1 create khaosat-db
+[[d1_databases]]
+binding = "DB"
+database_name = "khaosat-db"
+database_id = "01dc2251-be45-4581-bafe-0c49bff215d9"
+
+# Secrets (KHONG ghi vao file nay), dat bang lenh: npx wrangler pages secret put <TEN> --project-name khaosat-ai
+#   GROQ_API_KEY  : key Groq
+#   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET : OAuth client (Web application) tren Google Cloud.
+#                   Authorized redirect URI: https://khaosat-ai-490.pages.dev/api/auth/google/callback
+#   APP_SECRET    : chuoi ngau nhien, dung de bam IP khi gioi han so lan dang nhap/dang ky
+# Tai khoan admin (dang nhap bang ten dang nhap) tao bang: PASSWORD='...' node scripts/create-account.mjs <ten> "<Ten hien thi>" admin

@@ -1,0 +1,15 @@
+{
+  "name": "khaosat-ai",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/local.mjs && node test/ui.mjs",
+    "test:real": "node test/local.mjs --real",
+    "dev": "wrangler pages dev",
+    "deploy": "wrangler pages deploy --project-name khaosat-ai --branch main"
+  },
+  "devDependencies": {
+    "jsdom": "^30.1.3",
+    "wrangler": "4.167.0"
+  }
+}

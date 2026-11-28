@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đăng nhập – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="au">
+  <section class="ac">
+    <h1>Đăng nhập</h1>
+    <form id="form">
+      <label for="email">Email hoặc tên đăng nhập</label>
+      <input type="text" id="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="ten@congty.com" required>
+      <label for="password">Mật khẩu</label>
+      <input type="password" id="password" autocomplete="current-password" required>
+      <button class="bt" id="btn">Đăng nhập</button>
+    </form>
+    <div class="err" id="err"></div>
+    <div id="google"></div>
+    <p class="tm">Chưa có tài khoản? <a id="toRegister" href="/register">Đăng ký miễn phí</a></p>
+  </section>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+(async () => {
+  await initPage({ active: "login" });
+  const next = safeNext(qs("next"));
+  if (ME) return location.replace(next);
+  $("toRegister").href = `/register?next=${encodeURIComponent(next)}`;
+  googleButton($("google"), "Đăng nhập bằng Google", next);
+  if (OAUTH_ERRORS[qs("error")]) $("err").textContent = OAUTH_ERRORS[qs("error")];
+  $("form").onsubmit = (e) => { e.preventDefault(); busy($("btn"), "Đang đăng nhập…", async () => {
+    $("err").textContent = "";
+    try { await api("/api/login", { email: $("email").value, password: $("password").value }); location.href = next; }
+    catch (err) { $("err").textContent = err.message; }
+  }); };
+})();
+</script>
+</body>
+</html>

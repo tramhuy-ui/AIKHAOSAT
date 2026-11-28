@@ -1,0 +1,6 @@
+# Sao chep thanh .dev.vars de chay thu bang: npx wrangler pages dev
+GROQ_API_KEY=
+APP_SECRET=chuoi-ngau-nhien-dai
+# Tuy chon: dang nhap Google
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=

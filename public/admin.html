@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quản trị – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap">
+  <h1>Quản trị hệ thống</h1>
+  <div class="err" id="err"></div>
+  <div class="stab" role="tablist">
+    <button class="active" data-tab="overview">Tổng quan</button>
+    <button data-tab="users">Người dùng</button>
+    <button data-tab="surveys">Khảo sát</button>
+    <button data-tab="reports">Báo cáo vi phạm <span id="repCount"></span></button>
+  </div>
+
+  <section id="tab-overview">
+    <div class="stat-grid" id="kpis" style="margin-bottom:1.2rem"></div>
+    <div class="card"><h2>AI (Groq)</h2><div id="ai" class="muted">Đang kiểm tra…</div></div>
+  </section>
+
+  <section id="tab-users" class="hidden">
+    <div class="card">
+      <h2>Tạo tài khoản HR</h2>
+      <p class="muted" style="margin-top:0">Tài khoản HR đăng nhập bằng <b>tên đăng nhập</b> (phân biệt chữ hoa, chữ thường) và tạo được hộp thư góp ý. Bạn cũng có thể bật quyền HR cho người dùng đã đăng ký ở bảng bên dưới.</p>
+      <form class="row" id="newHr" autocomplete="off">
+        <input type="text" id="hrUser" placeholder="Tên đăng nhập, vd. Hr_ketoan" maxlength="32" autocapitalize="off" spellcheck="false" aria-label="Tên đăng nhập" style="flex:1;min-width:170px">
+        <input type="text" id="hrName" placeholder="Tên hiển thị, vd. Phòng Nhân sự" maxlength="80" aria-label="Tên hiển thị" style="flex:1;min-width:170px">
+        <input type="password" id="hrPass" placeholder="Mật khẩu (ít nhất 8 ký tự)" autocomplete="new-password" aria-label="Mật khẩu" style="flex:1;min-width:170px">
+        <button id="btnNewHr">+ Tạo tài khoản HR</button>
+      </form>
+      <div class="err" id="hrErr"></div>
+      <div class="notice ok hidden" id="hrOk"></div>
+    </div>
+    <div class="card">
+      <form class="row" id="userSearch"><input type="search" id="uq" placeholder="Tìm theo tên hoặc email" style="flex:1"><button>Tìm</button></form>
+      <p class="muted">Hạn mức AI mỗi ngày: để trống = dùng mặc định (<span id="defQuota"></span>). Khóa tài khoản sẽ đăng xuất người đó ngay và ẩn các khảo sát của họ.</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Người dùng</th><th class="n">Khảo sát</th><th class="n">Hộp thư</th><th class="n">Đã trả lời</th><th class="n">AI hôm nay</th><th>Quyền HR</th><th>Hạn mức gợi ý / phân tích</th><th></th></tr></thead>
+        <tbody id="users"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="tab-surveys" class="hidden">
+    <div class="card">
+      <form class="row" id="surveySearch">
+        <input type="search" id="sq" placeholder="Tìm theo tiêu đề / mô tả" style="flex:1">
+        <select id="sstatus" style="width:auto"><option value="">Mọi trạng thái</option><option value="draft">Nháp</option><option value="published">Đang nhận</option><option value="closed">Đã đóng</option></select>
+        <button>Tìm</button>
+      </form>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Khảo sát</th><th>Người tạo</th><th>Trạng thái</th><th class="n">Trả lời</th><th class="n">Báo cáo</th><th></th></tr></thead>
+        <tbody id="surveys"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="tab-reports" class="hidden">
+    <div class="card">
+      <label class="check"><input type="checkbox" id="showResolved"> Hiện cả báo cáo đã xử lý</label>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Khảo sát</th><th>Người báo cáo</th><th>Lý do</th><th>Thời gian</th><th></th></tr></thead>
+        <tbody id="reports"></tbody>
+      </table></div>
+      <div class="empty hidden" id="noReports">Không có báo cáo nào.</div>
+    </div>
+  </section>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+const fail = (e) => { $("err").textContent = e.message; };
+
+async function loadOverview() {
+  const s = await api("/api/admin/stats");
+  const k = (label, v, sub = "") => `<div class="stat"><div class="label">${label}</div><div class="kpi">${fmtInt(v)}</div><div class="muted">${sub}</div></div>`;
+  $("kpis").innerHTML = k("Người dùng", s.users, s.locked_users ? `${s.locked_users} bị khóa` : "") +
+    k("Khảo sát đang nhận", s.surveys.published, `${s.surveys.draft} nháp · ${s.surveys.closed} đã đóng`) +
+    k("Câu trả lời", s.responses) + k("Thư góp ý", s.fb_letters, `${fmtInt(s.fb_boxes)} hộp thư`) + k("Báo cáo chưa xử lý", s.open_reports) +
+    k("AI gợi ý hôm nay", s.ai_today.gen?.count || 0, `${fmtInt(s.ai_today.gen?.tokens)} token`) +
+    k("AI phân tích hôm nay", s.ai_today.ana?.count || 0, `${fmtInt(s.ai_today.ana?.tokens)} token`);
+  $("repCount").innerHTML = s.open_reports ? `<span class="badge closed">${s.open_reports}</span>` : "";
+  const ai = await api("/api/admin/ai");
+  $("defQuota").textContent = `${ai.defaults.gen} gợi ý / ${ai.defaults.ana} phân tích`;
+  $("ai").innerHTML = ai.ok ? `Model đang dùng: <b>${esc(ai.model)}</b> · kết nối tốt · ${ai.models.length} model khả dụng. Gói miễn phí của Groq dùng chung cho mọi người dùng.`
+    : `<span style="color:var(--bad)">Lỗi kết nối Groq: ${esc(ai.error)}</span>`;
+}
+
+async function loadUsers() {
+  const list = await api(`/api/admin/users?q=${encodeURIComponent($("uq").value)}`);
+  $("users").innerHTML = list.map(u => `<tr class="${u.locked ? "dim" : ""}" data-u="${u.id}">
+    <td><b>${esc(u.name)}</b> ${u.is_admin ? '<span class="badge">Admin</span>' : u.is_hr ? '<span class="badge published">HR</span>' : ""}${u.locked ? '<span class="badge closed">Bị khóa</span>' : ""}
+      <div class="muted">${esc(u.email)} · đăng ký ${fmtDate(u.created)}</div></td>
+    <td class="n">${u.surveys}</td><td class="n">${u.boxes ? `<a href="/feedback?owner=${u.id}" title="Xem hộp thư góp ý của người này">${u.boxes}</a>` : 0}</td><td class="n">${u.answered}</td><td class="n">${u.gen_today} / ${u.ana_today}</td>
+    <td>${u.is_admin ? '<span class="muted">Luôn có</span>' : `<label class="check" style="margin:0"><input type="checkbox" data-hr ${u.is_hr ? "checked" : ""}> HR</label>`}</td>
+    <td>${u.is_admin ? '<span class="muted">Không giới hạn</span>' : `<input type="number" min="0" max="1000" data-k="quota_gen" value="${u.quota_gen ?? ""}" placeholder="mặc định" aria-label="Hạn mức gợi ý">
+      <input type="number" min="0" max="1000" data-k="quota_ana" value="${u.quota_ana ?? ""}" placeholder="mặc định" aria-label="Hạn mức phân tích">`}</td>
+    <td class="n">${u.is_admin ? "" : `${u.username ? '<button class="small ghost" data-reset>Đặt lại mật khẩu</button> ' : ""}<button class="small ${u.locked ? "ghost" : "danger"}" data-lock="${u.locked ? 0 : 1}">${u.locked ? "Mở khóa" : "Khóa"}</button>`}</td>
+  </tr>`).join("") || `<tr><td colspan="8" class="empty">Không có người dùng.</td></tr>`;
+}
+
+$("users").addEventListener("change", async (e) => {
+  if (e.target.matches("[data-hr]")) {
+    const uid = e.target.closest("tr").dataset.u, on = e.target.checked;
+    if (!on && !confirm("Gỡ quyền HR? Người này không tạo thêm hộp thư được nữa (vẫn quản lý được các hộp thư đã tạo).")) { e.target.checked = true; return; }
+    try { await api(`/api/admin/users/${uid}`, { hr: on }); loadUsers(); } catch (err) { e.target.checked = !on; fail(err); }
+    return;
+  }
+  const k = e.target.dataset.k; if (!k) return;
+  const uid = e.target.closest("tr").dataset.u;
+  try { await api(`/api/admin/users/${uid}`, { [k]: e.target.value === "" ? null : +e.target.value }); e.target.style.borderColor = "var(--ok)"; }
+  catch (err) { fail(err); }
+});
+$("users").addEventListener("click", async (e) => {
+  const rs = e.target.closest("[data-reset]");
+  if (rs) {
+    const tr = rs.closest("tr"), pw = prompt("Mật khẩu mới cho tài khoản này (ít nhất 8 ký tự). Người dùng sẽ bị đăng xuất khỏi mọi thiết bị:");
+    if (pw === null) return;
+    try { await api(`/api/admin/users/${tr.dataset.u}`, { password: pw }); alert("Đã đặt lại mật khẩu. Hãy gửi mật khẩu mới cho người dùng qua kênh riêng."); }
+    catch (err) { fail(err); }
+    return;
+  }
+  const b = e.target.closest("[data-lock]"); if (!b) return;
+  const tr = b.closest("tr"), lock = b.dataset.lock === "1";
+  if (lock && !confirm("Khóa tài khoản này? Người dùng sẽ bị đăng xuất và khảo sát của họ bị ẩn.")) return;
+  try { await api(`/api/admin/users/${tr.dataset.u}`, { locked: lock }); loadUsers(); } catch (err) { fail(err); }
+});
+
+$("newHr").onsubmit = (e) => {
+  e.preventDefault();
+  busy($("btnNewHr"), "Đang tạo…", async () => {
+    $("hrErr").textContent = ""; $("hrOk").classList.add("hidden");
+    try {
+      const username = $("hrUser").value.trim();
+      await api("/api/admin/users", { username, name: $("hrName").value, password: $("hrPass").value });
+      $("hrOk").textContent = `Đã tạo tài khoản HR “${username}”. Gửi tên đăng nhập và mật khẩu cho người dùng qua kênh riêng; họ nên đổi mật khẩu ở trang Tài khoản sau khi đăng nhập.`;
+      $("hrOk").classList.remove("hidden");
+      $("newHr").reset();
+      loadUsers();
+    } catch (err) { $("hrErr").textContent = err.message; }
+  });
+};
+
+async function loadSurveys() {
+  const list = await api(`/api/admin/surveys?q=${encodeURIComponent($("sq").value)}&status=${$("sstatus").value}`);
+  $("surveys").innerHTML = list.map(s => `<tr data-s="${s.id}" data-title="${esc(s.title)}" data-n="${s.n}">
+    <td>${s.status === "draft" ? esc(s.title || "(Chưa có tiêu đề)") : `<a href="/share?id=${s.id}">${esc(s.title)}</a>`}
+      <div class="muted">${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.hidden ? ' · <span style="color:var(--bad)">Đã ẩn khỏi tìm kiếm</span>' : ""}</div></td>
+    <td>${esc(s.owner_name)}<div class="muted">${esc(s.owner_email)}</div></td>
+    <td>${statusBadge(s.status)}</td><td class="n">${s.n}</td><td class="n">${s.reports ? `<span class="badge closed">${s.reports}</span>` : 0}</td>
+    <td class="n"><button class="small ghost" data-hide="${s.hidden ? 0 : 1}">${s.hidden ? "Bỏ ẩn" : "Ẩn"}</button>
+      <button class="small danger" data-del>Xóa</button></td>
+  </tr>`).join("") || `<tr><td colspan="6" class="empty">Không có khảo sát.</td></tr>`;
+}
+
+async function hideSurvey(sid, hidden) { await api(`/api/admin/surveys/${sid}`, { hidden }); }
+async function deleteSurvey(sid, title, n) {
+  if (!confirm(`Xóa khảo sát "${title}"${+n ? ` cùng ${n} câu trả lời` : ""}? Không thể hoàn tác.`)) return false;
+  await api(`/api/surveys/${sid}/delete`, {}); return true;
+}
+
+$("surveys").addEventListener("click", async (e) => {
+  const tr = e.target.closest("tr[data-s]"); if (!tr) return;
+  try {
+    if (e.target.closest("[data-hide]")) { await hideSurvey(tr.dataset.s, e.target.dataset.hide === "1"); loadSurveys(); }
+    if (e.target.closest("[data-del]") && await deleteSurvey(tr.dataset.s, tr.dataset.title, tr.dataset.n)) { loadSurveys(); loadOverview(); }
+  } catch (err) { fail(err); }
+});
+
+async function loadReports() {
+  const list = await api(`/api/admin/reports?resolved=${$("showResolved").checked ? 1 : 0}`);
+  $("noReports").classList.toggle("hidden", list.length > 0);
+  $("reports").innerHTML = list.map(r => `<tr data-r="${r.id}" data-s="${r.survey_id}" data-title="${esc(r.title)}">
+    <td><a href="/s/${r.survey_id}" target="_blank" rel="noopener">${esc(r.title)}</a>${r.hidden ? '<div class="muted" style="color:var(--bad)">Đã ẩn khỏi tìm kiếm</div>' : ""}</td>
+    <td>${esc(r.reporter_name)}<div class="muted">${esc(r.reporter_email)}</div></td>
+    <td style="white-space:pre-wrap">${esc(r.reason)}</td><td class="muted">${fmtDate(r.created)}</td>
+    <td class="n">${r.resolved ? '<span class="badge published">Đã xử lý</span>' : `
+      ${r.hidden ? "" : '<button class="small ghost" data-act="hide">Ẩn khảo sát</button>'}
+      <button class="small danger" data-act="delete">Xóa khảo sát</button>
+      <button class="small" data-act="resolve">Đã xử lý</button>`}</td>
+  </tr>`).join("");
+}
+
+$("reports").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const tr = b.closest("tr");
+  try {
+    if (b.dataset.act === "hide") await hideSurvey(tr.dataset.s, true);
+    if (b.dataset.act === "delete" && !await deleteSurvey(tr.dataset.s, tr.dataset.title, 0)) return;
+    if (b.dataset.act === "resolve") await api(`/api/admin/reports/${tr.dataset.r}`, { resolved: true });
+    loadReports(); loadOverview();
+  } catch (err) { fail(err); }
+});
+
+const loaders = { overview: loadOverview, users: loadUsers, surveys: loadSurveys, reports: loadReports };
+document.querySelector(".stab").onclick = (e) => {
+  const b = e.target.closest("button[data-tab]"); if (!b) return;
+  document.querySelectorAll(".stab button").forEach(x => x.classList.toggle("active", x === b));
+  for (const t of Object.keys(loaders)) $(`tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab);
+  $("err").textContent = "";
+  loaders[b.dataset.tab]().catch(fail);
+};
+$("userSearch").onsubmit = (e) => { e.preventDefault(); loadUsers().catch(fail); };
+$("surveySearch").onsubmit = (e) => { e.preventDefault(); loadSurveys().catch(fail); };
+$("showResolved").onchange = () => loadReports().catch(fail);
+
+(async () => {
+  await initPage({ active: "admin", requireAdmin: true });
+  loadOverview().catch(fail);
+})();
+</script>
+</body>
+</html>

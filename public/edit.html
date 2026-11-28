@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soạn khảo sát – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap" style="max-width:920px">
+  <div class="notice hidden" id="revNote"></div>
+  <div class="err" id="err"></div>
+
+  <!-- Thong tin chung -->
+  <section class="card">
+    <h2>Thông tin chung</h2>
+    <label for="title">Tiêu đề</label>
+    <input type="text" id="title" maxlength="200" placeholder="VD: Khảo sát ý định gắn bó của nhân viên 2026">
+    <label for="description">Mô tả cho người trả lời <small>(không bắt buộc)</small></label>
+    <textarea id="description" maxlength="2000" placeholder="Giới thiệu ngắn: khảo sát để làm gì, mất bao lâu…"></textarea>
+    <div class="grid2">
+      <div><label for="topic">Chủ đề</label><select id="topic"></select></div>
+      <div><label for="visibility">Ai thấy khảo sát?</label>
+        <select id="visibility">
+          <option value="public">Công khai – hiện trên trang tìm kiếm</option>
+          <option value="link">Chỉ ai có link</option>
+        </select></div>
+    </div>
+    <label class="check"><input type="checkbox" id="anonymous"> Khảo sát ẩn danh <span class="hint">– bạn sẽ không thấy tên/email người trả lời (nên bật cho khảo sát nhân viên)</span></label>
+    <label for="decision">Kết quả dùng để quyết định điều gì? <small>(không bắt buộc, giúp AI phân tích đúng trọng tâm)</small></label>
+    <input type="text" id="decision" maxlength="500" placeholder="VD: Có nên điều chỉnh chính sách lương thưởng năm sau không">
+  </section>
+
+  <!-- AI goi y -->
+  <section class="card">
+    <h2>✨ AI gợi ý câu hỏi</h2>
+    <p class="muted">AI chỉ đưa ra câu hỏi <b>mẫu</b> theo ngữ cảnh nhân sự. Bạn chọn câu muốn dùng, rồi kiểm tra và sửa lại cho phù hợp bên dưới.</p>
+    <label for="purpose">Mục đích khảo sát</label>
+    <textarea id="purpose" maxlength="1000" placeholder="VD: Tìm hiểu vì sao nhân viên mới hay nghỉ việc trong 6 tháng đầu"></textarea>
+    <div class="grid2">
+      <div><label for="audience">Đối tượng trả lời <small>(không bắt buộc)</small></label><input type="text" id="audience" placeholder="VD: nhân viên khối kinh doanh"></div>
+      <div><label for="count">Số câu gợi ý</label><input type="number" id="count" value="8" min="3" max="15"></div>
+    </div>
+    <div class="actions"><button id="btnSuggest">Gợi ý câu hỏi</button><span class="muted" id="quota"></span></div>
+    <div class="progress hidden" id="sugProg"></div>
+    <div class="err" id="sugErr"></div>
+    <div class="sug hidden" id="sugBox">
+      <div class="row"><b style="flex:1" id="sugTitle"></b><label class="check" style="margin:0"><input type="checkbox" id="sugAll" checked> Chọn tất cả</label></div>
+      <div id="sugList"></div>
+      <div class="actions">
+        <button id="sugAppend">Thêm các câu đã chọn</button>
+        <button class="ghost" id="sugReplace">Thay toàn bộ câu hỏi hiện có</button>
+        <button class="icon" id="sugClose">Bỏ qua</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Cau hoi -->
+  <section class="card">
+    <div class="row"><h2 style="flex:1;margin:0">Câu hỏi <span class="muted" id="qCount"></span></h2></div>
+    <div id="questions"></div>
+    <div class="empty hidden" id="qEmpty">Chưa có câu hỏi. Dùng AI gợi ý ở trên, thêm câu hỏi thủ công, hoặc <a href="/create?mode=tpl">chọn một mẫu nhân sự</a>.</div>
+    <div class="row" style="margin-top:10px">
+      <select id="newType" style="width:auto" aria-label="Loại câu hỏi mới"></select>
+      <button class="ghost" id="btnAdd">+ Thêm câu hỏi</button>
+    </div>
+  </section>
+
+  <div class="savebar">
+    <span class="muted" id="saveState">Đã lưu</span>
+    <span class="spacer"></span>
+    <button class="icon" id="btnDelete">Xóa bản nháp</button>
+    <button class="ghost" id="btnPreview">Xem trước</button>
+    <button id="btnPublish">Đăng khảo sát</button>
+  </div>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+const id = qs("id");
+let S = null, saveTimer = null, saving = null, dirty = false, suggestions = [];
+const CHOICE = ["single_choice", "multiple_choice", "dropdown"];
+const META = ["title", "description", "topic", "visibility", "decision", "purpose"];
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const newId = () => { let k; do k = "q" + Math.random().toString(36).slice(2, 7); while (S.questions.some(q => q.id === k)); return k; };
+function blankQuestion(type) {
+  const q = { id: newId(), question: "", type, required: false, options: [] };
+  if (CHOICE.includes(type)) q.options = ["", ""];
+  if (type === "scale") q.scale = ["Rất không hài lòng", "Rất hài lòng"];
+  return q;
+}
+
+// ------------------------------------------------------------- luu tu dong ----
+function markDirty() {
+  dirty = true;
+  const bar = document.querySelector(".sbt b");
+  if (bar) bar.textContent = S.title || "(Chưa có tiêu đề)";
+  $("saveState").textContent = "Chưa lưu…";
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 1200);
+}
+
+async function save() {
+  clearTimeout(saveTimer);
+  if (saving) await saving;
+  if (!dirty) return;
+  dirty = false;
+  $("saveState").innerHTML = '<span class="spinner"></span> Đang lưu…';
+  const body = { ...Object.fromEntries(META.map(k => [k, S[k]])), anonymous: S.anonymous, questions: S.questions };
+  saving = api(`/api/surveys/${id}`, body, "PUT")
+    .then(() => { $("saveState").textContent = `Đã lưu lúc ${new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`; })
+    .catch(e => { dirty = true; $("saveState").textContent = "Lưu thất bại – " + e.message; throw e; })
+    .finally(() => { saving = null; });
+  return saving;
+}
+window.addEventListener("beforeunload", (e) => { if (dirty || saving) { e.preventDefault(); e.returnValue = ""; } });
+
+// ---------------------------------------------------------------- cau hoi ----
+function renderQuestions() {
+  $("qCount").textContent = S.questions.length ? `(${S.questions.length})` : "";
+  $("qEmpty").classList.toggle("hidden", S.questions.length > 0);
+  const typeOpts = (t) => Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}" ${k === t ? "selected" : ""}>${v}</option>`).join("");
+  $("questions").innerHTML = S.questions.map((q, i) => `
+    <div class="qedit" data-i="${i}">
+      <div class="qedit-head">
+        <span class="qn">Câu ${i + 1}</span>
+        <select data-f="type" aria-label="Loại câu hỏi">${typeOpts(q.type)}</select>
+        <label class="check" style="margin:0"><input type="checkbox" data-f="required" ${q.required ? "checked" : ""}> Bắt buộc</label>
+        <span class="spacer"></span>
+        <button class="icon" data-a="up" ${i === 0 ? "disabled" : ""} title="Lên">↑</button>
+        <button class="icon" data-a="down" ${i === S.questions.length - 1 ? "disabled" : ""} title="Xuống">↓</button>
+        <button class="icon" data-a="dup" title="Nhân bản">Nhân bản</button>
+        <button class="icon" data-a="del" title="Xóa câu hỏi" style="color:var(--bad)">Xóa</button>
+      </div>
+      <textarea data-f="question" maxlength="500" placeholder="Nội dung câu hỏi" style="min-height:48px">${esc(q.question)}</textarea>
+      ${CHOICE.includes(q.type) ? `<div>${q.options.map((o, j) => `
+        <div class="opt-row"><span class="muted">${j + 1}.</span><input type="text" data-opt="${j}" maxlength="200" value="${esc(o)}" placeholder="Đáp án ${j + 1}">
+          <button class="icon" data-a="opt-del" data-j="${j}" title="Xóa đáp án">✕</button></div>`).join("")}
+        <button class="ghost small" data-a="opt-add" style="margin-top:4px">+ Thêm đáp án</button></div>` : ""}
+      ${q.type === "scale" ? `<div class="grid2">
+        <div><label>Ý nghĩa mức 1</label><input type="text" data-scale="0" maxlength="60" value="${esc(q.scale?.[0] || "")}"></div>
+        <div><label>Ý nghĩa mức 5</label><input type="text" data-scale="1" maxlength="60" value="${esc(q.scale?.[1] || "")}"></div></div>` : ""}
+      ${q.type === "rating" ? `<p class="muted">Người trả lời chọn từ 1 đến 5 sao.</p>` : ""}
+      ${q.type === "nps" ? `<p class="muted">Thang 0–10 (0 = chắc chắn không, 10 = chắc chắn có). Kết quả tính điểm NPS = % ủng hộ (9–10) − % phản đối (0–6).</p>` : ""}
+    </div>`).join("");
+}
+
+$("questions").addEventListener("input", (e) => {
+  const card = e.target.closest(".qedit"); if (!card) return;
+  const q = S.questions[+card.dataset.i], t = e.target;
+  if (t.dataset.f === "question") q.question = t.value;
+  else if (t.dataset.opt !== undefined) q.options[+t.dataset.opt] = t.value;
+  else if (t.dataset.scale !== undefined) { q.scale = q.scale || ["", ""]; q.scale[+t.dataset.scale] = t.value; }
+  else return;
+  markDirty();
+});
+
+$("questions").addEventListener("change", (e) => {
+  const card = e.target.closest(".qedit"); if (!card) return;
+  const q = S.questions[+card.dataset.i], t = e.target;
+  if (t.dataset.f === "required") q.required = t.checked;
+  else if (t.dataset.f === "type") {
+    q.type = t.value;
+    if (CHOICE.includes(q.type)) { if (q.options.length < 2) q.options = [...q.options, "", ""].slice(0, Math.max(2, q.options.length)); }
+    else q.options = [];
+    if (q.type === "scale" && !q.scale) q.scale = ["Rất không hài lòng", "Rất hài lòng"];
+    renderQuestions();
+  } else return;
+  markDirty();
+});
+
+$("questions").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const i = +b.closest(".qedit").dataset.i, qs_ = S.questions, q = qs_[i];
+  const a = b.dataset.a;
+  if (a === "up" && i > 0) [qs_[i - 1], qs_[i]] = [qs_[i], qs_[i - 1]];
+  else if (a === "down" && i < qs_.length - 1) [qs_[i + 1], qs_[i]] = [qs_[i], qs_[i + 1]];
+  else if (a === "dup") qs_.splice(i + 1, 0, { ...clone(q), id: newId() });
+  else if (a === "del") { if ((q.question || q.options.some(Boolean)) && !confirm(`Xóa câu ${i + 1}?`)) return; qs_.splice(i, 1); }
+  else if (a === "opt-add") { q.options.push(""); renderQuestions(); markDirty(); document.querySelector(`.qedit[data-i="${i}"] [data-opt="${q.options.length - 1}"]`)?.focus(); return; }
+  else if (a === "opt-del") q.options.splice(+b.dataset.j, 1);
+  else return;
+  renderQuestions(); markDirty();
+});
+
+$("btnAdd").onclick = () => {
+  S.questions.push(blankQuestion($("newType").value));
+  renderQuestions(); markDirty();
+  document.querySelector(`.qedit[data-i="${S.questions.length - 1}"] textarea`)?.focus();
+};
+
+// ---------------------------------------------------------------- AI goi y ----
+async function showQuota() {
+  try {
+    const q = (await api("/api/my/quota")).gen;
+    $("quota").textContent = q.limit === null ? "" : `Còn ${Math.max(0, q.limit - q.used)}/${q.limit} lượt gợi ý hôm nay`;
+  } catch { /* bo qua */ }
+}
+
+$("btnSuggest").onclick = () => busy($("btnSuggest"), "AI đang gợi ý…", async () => {
+  $("sugErr").textContent = ""; $("sugProg").classList.remove("hidden");
+  $("sugProg").innerHTML = '<span class="spinner"></span> AI đang soạn câu hỏi mẫu…';
+  try {
+    const { r } = await aiStep("/api/ai/suggest", { purpose: $("purpose").value, audience: $("audience").value,
+      decision: $("decision").value, count: +$("count").value }, (msg) => { $("sugProg").innerHTML = `<span class="spinner"></span> ${esc(msg)}`; });
+    suggestions = r.questions;
+    $("sugTitle").textContent = `AI gợi ý ${suggestions.length} câu hỏi` + (r.title ? ` · Tiêu đề gợi ý: "${r.title}"` : "");
+    $("sugBox").dataset.title = r.title; $("sugBox").dataset.desc = r.description;
+    $("sugList").innerHTML = suggestions.map((q, i) => `<label class="sug-item"><input type="checkbox" data-s="${i}" checked>
+      <span><b>${esc(q.question)}</b> <span class="tag">${TYPE_LABEL[q.type]}</span>
+      ${q.options.length ? `<div class="muted">${q.options.map(esc).join(" · ")}</div>` : ""}
+      ${q.scale ? `<div class="muted">1 = ${esc(q.scale[0])}, 5 = ${esc(q.scale[1])}</div>` : ""}</span></label>`).join("");
+    $("sugAll").checked = true;
+    $("sugBox").classList.remove("hidden");
+  } catch (e) { $("sugErr").textContent = e.message; }
+  finally { $("sugProg").classList.add("hidden"); showQuota(); }
+});
+
+$("sugAll").onchange = (e) => $("sugList").querySelectorAll("input").forEach(c => c.checked = e.target.checked);
+
+function takeSuggestions(replace) {
+  const picked = [...$("sugList").querySelectorAll("input:checked")].map(c => suggestions[+c.dataset.s]);
+  if (!picked.length) return alert("Hãy chọn ít nhất 1 câu hỏi.");
+  if (replace && S.questions.length && !confirm(`Thay ${S.questions.length} câu hỏi hiện có bằng ${picked.length} câu gợi ý?`)) return;
+  if (replace) S.questions = [];
+  for (const q of picked) S.questions.push({ ...clone(q), id: newId() });
+  if (!S.title && $("sugBox").dataset.title) { S.title = $("sugBox").dataset.title; $("title").value = S.title; }
+  if (!S.description && $("sugBox").dataset.desc) { S.description = $("sugBox").dataset.desc; $("description").value = S.description; }
+  $("sugBox").classList.add("hidden");
+  renderQuestions(); markDirty();
+}
+$("sugAppend").onclick = () => takeSuggestions(false);
+$("sugReplace").onclick = () => takeSuggestions(true);
+$("sugClose").onclick = () => $("sugBox").classList.add("hidden");
+
+// ---------------------------------------------------------- xem truoc / dang ----
+$("btnPreview").onclick = async () => {
+  const w = window.open("about:blank", "_blank");
+  try { await save(); w.location = `/s/${id}`; } catch (e) { w.close(); $("err").textContent = e.message; }
+};
+
+$("btnPublish").onclick = () => {
+  const blank = S.questions.findIndex(q => !q.question.trim());
+  if (!S.title.trim()) return alert("Hãy nhập tiêu đề khảo sát.");
+  if (!S.questions.length) return alert("Khảo sát cần ít nhất 1 câu hỏi.");
+  if (blank >= 0) return alert(`Câu ${blank + 1} chưa có nội dung.`);
+  if (!confirm("Sau khi đăng, bạn sẽ KHÔNG thể sửa nội dung khảo sát này nữa.\n" +
+    "Nếu cần sửa, bạn có thể tạo phiên bản mới (khảo sát mới, bắt đầu lại từ 0 câu trả lời).\n\nĐăng khảo sát ngay?")) return;
+  busy($("btnPublish"), "Đang đăng…", async () => {
+    try { await save(); await api(`/api/surveys/${id}/publish`, {}); dirty = false; location.href = `/share?id=${id}&published=1`; }
+    catch (e) { $("err").textContent = e.message; window.scrollTo(0, 0); }
+  });
+};
+
+$("btnDelete").onclick = async () => {
+  if (!confirm("Xóa bản nháp này? Không thể hoàn tác.")) return;
+  try { clearTimeout(saveTimer); dirty = false; await api(`/api/surveys/${id}/delete`, {}); location.href = "/dashboard"; }
+  catch (e) { $("err").textContent = e.message; }
+};
+
+// ------------------------------------------------------------------ khoi dong ----
+(async () => {
+  await initPage({ active: "dashboard", requireLogin: true });
+  document.title = "Soạn khảo sát – KhảoSát AI";
+  try {
+    S = await api(`/api/surveys/${id}`);
+    if (!S.is_owner) throw new Error("Chỉ người tạo mới sửa được khảo sát này.");
+    if (S.status !== "draft") return location.replace(`/results?id=${id}`);
+    const topics = await api("/api/topics");
+    $("topic").innerHTML = Object.entries(topics).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+    $("newType").innerHTML = Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+    surveyBar(S, 0);
+    for (const k of META) { $(k).value = S[k] ?? ""; $(k).addEventListener("input", () => { S[k] = $(k).value; markDirty(); }); }
+    $("anonymous").checked = !!S.anonymous;
+    $("anonymous").onchange = () => { S.anonymous = $("anonymous").checked; markDirty(); };
+    if (S.parent_id) {
+      $("revNote").innerHTML = `Đây là bản nháp của <b>phiên bản ${S.version}</b>. Khi bạn đăng bản này, phiên bản cũ sẽ tự động đóng và trỏ người trả lời sang bản mới.`;
+      $("revNote").classList.remove("hidden");
+    }
+    renderQuestions(); showQuota();
+  } catch (e) {
+    document.querySelector("main").innerHTML = `<div class="card empty">${esc(e.message)}<br><a href="/dashboard">← Về khảo sát của tôi</a></div>`;
+  }
+})();
+</script>
+</body>
+</html>

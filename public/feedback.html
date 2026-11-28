@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hộp thư góp ý – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main>
+  <div class="notice hidden" id="adminNote">Bạn đang xem hộp thư góp ý của người dùng khác với quyền <b>quản trị viên</b>.</div>
+  <div class="card empty hidden" id="notHr"><div class="ico">🔒</div><h2>Chỉ dành cho tài khoản HR</h2>
+    <p>Chỉ tài khoản HR mới tạo được hộp thư góp ý. Hãy liên hệ quản trị viên để được cấp quyền HR.</p>
+    <p class="muted">Bạn vẫn gửi góp ý được vào hộp thư của công ty mình (mở link công ty gửi) và xem lại ở <a href="/my-feedback">Thư tôi đã gửi</a>.</p></div>
+  <div id="fbMain">
+  <h1 style="margin-bottom:.2rem">Hộp thư góp ý</h1>
+  <p class="muted" style="margin-top:0">Kênh luôn mở để nhân viên góp ý bất cứ lúc nào. Thư được gửi <b>ẩn danh</b>: bạn không thấy tên hay email người gửi.</p>
+  <nav class="stab" role="tablist">
+    <button class="active" data-tab="boxes">Hộp thư</button>
+    <button data-tab="letters">Thư góp ý <span class="rbadge hidden" id="newCount"></span></button>
+    <button data-tab="ana">✨ Đánh giá tình hình</button>
+  </nav>
+  <div class="err" id="err"></div>
+
+  <!-- Hop thu -->
+  <section id="tab-boxes">
+    <div class="ready">
+      <div class="card">
+        <h2>Link chung cho nhân viên</h2>
+        <p class="muted">Gửi <b>một link này</b> cho cả công ty (Zalo, email, nhóm chat) hoặc in mã QR dán ở văn phòng. Nhân viên mở link, chọn hộp thư của phòng mình rồi gửi góp ý.</p>
+        <label for="hubTitle">Tên hiển thị trên trang góp ý <small>(vd. tên công ty)</small></label>
+        <div class="linkrow"><input type="text" id="hubTitle" maxlength="100" placeholder="Công ty ABC" style="font:inherit;background:#fff">
+          <button class="small ghost owner" id="btnTitle">Lưu tên</button></div>
+        <label for="hubLink">Link</label>
+        <div class="linkrow"><input type="text" id="hubLink" readonly>
+          <button class="small" id="btnCopyHub">Sao chép link</button><a class="btn ghost small" id="btnOpenHub" target="_blank" rel="noopener">Mở thử</a></div>
+      </div>
+      <div class="card center">
+        <h3 style="margin-top:0">Mã QR</h3>
+        <div class="qr-box"><canvas id="qrCanvas" aria-label="Mã QR của link hộp thư góp ý"></canvas></div>
+        <div class="actions" style="justify-content:center"><a class="btn ghost small" id="qrDownload" download="hopthu-gopy-qr.png">Tải ảnh PNG</a></div>
+        <p class="muted hidden" id="qrErr">Không tải được thư viện tạo mã QR. Kiểm tra kết nối mạng.</p>
+      </div>
+    </div>
+    <div class="card" style="margin-top:1rem">
+      <h2>Các hộp thư <span class="muted" style="font-weight:400">(mỗi phòng ban một hộp)</span></h2>
+      <div class="notice warn hidden" id="revokedNote">Tài khoản của bạn không còn quyền HR: bạn vẫn quản lý được các hộp thư đã tạo nhưng không tạo thêm hộp mới.</div>
+      <form class="row" id="newBox">
+        <input type="text" id="nbName" maxlength="80" placeholder="Tên phòng ban, vd. Phòng Kỹ thuật" aria-label="Tên hộp thư" style="flex:1;min-width:200px">
+        <input type="text" id="nbDesc" maxlength="300" placeholder="Mô tả ngắn (không bắt buộc)" aria-label="Mô tả" style="flex:2;min-width:200px">
+        <button id="btnNewBox">+ Tạo hộp thư</button>
+      </form>
+      <div class="err" id="nbErr"></div>
+      <div id="boxList" style="margin-top:.6rem"></div>
+      <div class="empty hidden" id="noBox"><div class="ico">✉</div><p>Chưa có hộp thư nào. Hãy tạo mỗi phòng ban một hộp thư để bắt đầu nhận góp ý.</p></div>
+    </div>
+  </section>
+
+  <!-- Thu gop y -->
+  <section id="tab-letters" class="hidden">
+    <div class="card" style="padding:.8rem 1.1rem">
+      <div class="row">
+        <select id="fBox" aria-label="Hộp thư" style="width:auto"><option value="">Tất cả hộp thư</option></select>
+        <select id="fTopic" aria-label="Chủ đề" style="width:auto"><option value="">Mọi chủ đề</option></select>
+        <select id="fStatus" aria-label="Trạng thái" style="width:auto"><option value="">Mọi trạng thái</option>
+          <option value="new">Mới</option><option value="doing">Đang xử lý</option><option value="done">Đã xử lý</option></select>
+        <select id="fSat" aria-label="Mức hài lòng" style="width:auto"><option value="">Mọi mức hài lòng</option></select>
+        <label class="check" style="margin:0"><input type="checkbox" id="fHidden"> Thư đã ẩn</label>
+        <button class="small ghost hidden" id="fClear">Bỏ lọc</button>
+      </div>
+    </div>
+    <p class="muted" id="lCount"></p>
+    <div class="card"><div id="letters"></div>
+      <div class="empty hidden" id="noLetter"><div class="ico">✉</div><p id="noLetterText"></p></div></div>
+    <div class="actions" style="justify-content:center"><button class="ghost hidden" id="lMore">Xem thêm</button></div>
+  </section>
+
+  <!-- Danh gia tinh hinh -->
+  <section id="tab-ana" class="hidden">
+    <div class="card">
+      <div class="grid2">
+        <div><label for="aScope" style="margin-top:0">Đánh giá cho</label><select id="aScope"><option value="all">Tất cả phòng ban</option></select></div>
+        <div><label for="aPeriod" style="margin-top:0">Khoảng thời gian</label><select id="aPeriod">
+          <option value="30">30 ngày qua</option><option value="90">90 ngày qua</option><option value="all">Toàn bộ thời gian</option></select></div>
+      </div>
+      <div class="actions"><button id="btnAnalyze">✨ Phân tích bằng AI</button>
+        <a class="btn ghost" id="btnFbPdf" target="_blank" rel="noopener">⤓ Báo cáo PDF</a><span class="muted" id="anaQuota"></span></div>
+      <div class="progress hidden" id="anaProg"></div>
+      <div class="err" id="anaErr"></div>
+      <p class="muted" style="margin-bottom:0">AI chấm mức hài lòng của <b>từng thư</b> (mỗi thư chỉ chấm một lần và được lưu lại, lần sau không chấm lại) rồi viết đánh giá.
+        AI chỉ nhận nội dung thư, <b>không</b> nhận thông tin người gửi. Mọi con số và biểu đồ do hệ thống tự đếm; bạn sửa được mức hài lòng nếu thấy AI chấm sai.</p>
+    </div>
+    <div class="notice warn">Đây là mức hài lòng <b>thể hiện trong thư góp ý</b>, không đại diện cho toàn bộ nhân viên: người viết góp ý thường là người đang có điều chưa vui.
+      Để đo mức hài lòng của cả công ty, hãy dùng <a href="/create?mode=tpl">khảo sát</a> (vd. mẫu eNPS).</div>
+    <div id="charts"></div>
+    <div class="card hidden" id="report"></div>
+  </section>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="/assets/app.js"></script>
+<script>
+const OWNER = /^\d+$/.test(qs("owner") || "") ? qs("owner") : "";
+const withOwner = (p) => OWNER ? p + (p.includes("?") ? "&" : "?") + "owner=" + OWNER : p;
+let B = null;                     // { hub, title, boxes, topics }
+let LF = {}, LITEMS = [], lPage = 0, lMore = false;
+
+// ------------------------------------------------------------------ tab ----
+function showTab(t) {
+  document.querySelectorAll(".stab button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  for (const k of ["boxes", "letters", "ana"]) $("tab-" + k).classList.toggle("hidden", k !== t);
+  history.replaceState(null, "", "#" + t);
+  if (t === "letters") loadLetters();
+  if (t === "ana") { loadCharts(); loadAnalysis(); }
+}
+document.querySelector(".stab").onclick = (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); };
+
+// --------------------------------------------------------------- hop thu ----
+async function loadBoxes() {
+  B = await api(withOwner("/api/fb/boxes"));
+  $("adminNote").classList.toggle("hidden", B.is_own);
+  $("newBox").classList.toggle("hidden", !B.can_create);
+  $("revokedNote").classList.toggle("hidden", B.can_create || !B.is_own);
+  const link = `${location.origin}/gopy?h=${B.hub}`;
+  $("hubLink").value = link; $("btnOpenHub").href = link;
+  if (document.activeElement !== $("hubTitle")) $("hubTitle").value = B.title;
+  if (typeof qrcode === "undefined") { $("qrErr").classList.remove("hidden"); $("qrDownload").classList.add("hidden"); }
+  else { drawQR($("qrCanvas"), link); $("qrDownload").href = $("qrCanvas").toDataURL("image/png"); }
+  const nNew = B.boxes.reduce((a, b) => a + b.n_new, 0);
+  $("newCount").textContent = `${nNew} mới`; $("newCount").classList.toggle("hidden", !nNew);
+  $("noBox").classList.toggle("hidden", B.boxes.length > 0);
+  $("boxList").innerHTML = B.boxes.map(b => {
+    const bl = `${location.origin}/gopy?b=${b.id}`;
+    return `<div class="item" data-box="${b.id}">
+      <div style="flex:1;min-width:240px">
+        <div class="row" style="gap:.4rem"><span class="badge ${b.status === "open" ? "published" : "closed"}">${b.status === "open" ? "Đang nhận góp ý" : "Đã đóng"}</span>
+          <a class="tt" href="#letters" data-view="${b.id}">${esc(b.name)}</a></div>
+        ${b.description ? `<div class="muted">${esc(b.description)}</div>` : ""}
+        <div class="url"><span>${esc(bl)}</span><button class="ghost small" data-copy="${esc(bl)}">Sao chép link riêng</button></div>
+      </div>
+      <div class="row">
+        <span class="rbadge">${fmtInt(b.n)} thư${b.n_new ? ` · ${b.n_new} mới` : ""}</span>
+        <button class="ol small" data-view="${b.id}">Xem thư</button>
+        <details class="mn2"><summary aria-label="Thêm">⋯</summary><div>
+          <button data-edit="${b.id}">Sửa tên, mô tả</button>
+          <button data-toggle="${b.id}">${b.status === "open" ? "Đóng hộp thư" : "Mở lại hộp thư"}</button>
+          <button class="x" data-del="${b.id}">Xóa</button></div></details>
+      </div></div>`;
+  }).join("");
+  // Bo loc + pham vi danh gia
+  const keepBox = $("fBox").value, keepScope = $("aScope").value;
+  $("fBox").innerHTML = `<option value="">Tất cả hộp thư</option>` + B.boxes.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join("");
+  $("aScope").innerHTML = `<option value="all">Tất cả phòng ban</option>` + B.boxes.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join("");
+  $("fBox").value = B.boxes.some(b => b.id === keepBox) ? keepBox : "";
+  $("aScope").value = B.boxes.some(b => b.id === keepScope) ? keepScope : "all";
+  if ($("fTopic").options.length === 1) {
+    for (const [k, v] of Object.entries(B.topics)) $("fTopic").add(new Option(v, k));
+    for (const k of [1, 2, 3, 4, 5]) $("fSat").add(new Option(`${SAT_EMO[k]} ${SAT[k]}`, k));
+    $("fSat").add(new Option("Chưa chấm", "none"));
+  }
+}
+
+$("newBox").onsubmit = (e) => {
+  e.preventDefault();
+  busy($("btnNewBox"), "Đang tạo…", async () => {
+    $("nbErr").textContent = "";
+    try {
+      await api(withOwner("/api/fb/boxes"), { name: $("nbName").value, description: $("nbDesc").value });
+      $("nbName").value = ""; $("nbDesc").value = "";
+      await loadBoxes();
+    } catch (err) { $("nbErr").textContent = err.message; }
+  });
+};
+$("btnTitle").onclick = () => busy($("btnTitle"), "Đang lưu…", async () => {
+  try { await api(withOwner("/api/fb/hub"), { title: $("hubTitle").value }); $("btnTitle").textContent = "Đã lưu ✓"; await loadBoxes(); }
+  catch (err) { $("err").textContent = err.message; }
+});
+$("btnCopyHub").onclick = () => copyText($("btnCopyHub"), $("hubLink").value);
+
+$("boxList").onclick = async (e) => {
+  const t = e.target;
+  const c = t.closest("[data-copy]"); if (c) return copyText(c, c.dataset.copy);
+  const v = t.closest("[data-view]");
+  if (v) { e.preventDefault(); resetFilters(); $("fBox").value = v.dataset.view; return showTab("letters"); }
+  const id = t.closest("[data-edit],[data-toggle],[data-del]")?.dataset;
+  if (!id) return;
+  const box = B.boxes.find(b => b.id === (id.edit || id.toggle || id.del));
+  try {
+    if (id.edit) {
+      const name = prompt("Tên hộp thư:", box.name); if (name === null) return;
+      const description = prompt("Mô tả ngắn (có thể để trống):", box.description); if (description === null) return;
+      await api(withOwner(`/api/fb/boxes/${box.id}`), { name, description });
+    } else if (id.toggle) {
+      if (box.status === "open" && !confirm(`Đóng hộp thư "${box.name}"? Nhân viên sẽ tạm thời không gửi góp ý vào hộp này được (thư cũ vẫn giữ nguyên).`)) return;
+      await api(withOwner(`/api/fb/boxes/${box.id}`), { status: box.status === "open" ? "closed" : "open" });
+    } else {
+      if (!confirm(`Xóa hộp thư "${box.name}" cùng toàn bộ ${box.n} thư góp ý? Không thể hoàn tác.`)) return;
+      await api(withOwner(`/api/fb/boxes/${box.id}/delete`), {});
+    }
+    await loadBoxes();
+  } catch (err) { $("err").textContent = err.message; }
+};
+
+// ------------------------------------------------------------- thu gop y ----
+function resetFilters() {
+  for (const k of ["fBox", "fTopic", "fStatus", "fSat"]) $(k).value = "";
+  $("fHidden").checked = false; LF.period = "";
+}
+function letterQuery(page) {
+  const p = new URLSearchParams();
+  for (const [k, id] of [["box", "fBox"], ["topic", "fTopic"], ["status", "fStatus"], ["sat", "fSat"]]) if ($(id).value) p.set(k, $(id).value);
+  if ($("fHidden").checked) p.set("hidden", "1");
+  if (LF.period) p.set("period", LF.period);
+  p.set("page", page);
+  return withOwner("/api/fb/letters?" + p);
+}
+const filtered = () => ["fBox", "fTopic", "fStatus", "fSat"].some(k => $(k).value) || $("fHidden").checked || LF.period;
+
+async function loadLetters(more = false) {
+  try {
+    lPage = more ? lPage + 1 : 0;
+    const r = await api(letterQuery(lPage));
+    LITEMS = more ? LITEMS.concat(r.items) : r.items;
+    lMore = r.more;
+    $("lCount").textContent = `${fmtInt(r.total)} thư${filtered() ? " khớp bộ lọc" : ""}` +
+      (LF.period ? ` · trong ${$("aPeriod").querySelector(`option[value="${LF.period}"]`).textContent.toLowerCase()}` : "");
+    $("fClear").classList.toggle("hidden", !filtered());
+    renderLetters();
+  } catch (e) { $("err").textContent = e.message; }
+}
+
+function letterHtml(l) {
+  return `<div class="fbl ${l.hidden ? "hid" : ""}" data-id="${l.id}">
+    <div class="row fbh"><b>${esc(l.box_name)}</b><span>· ${esc(l.topic_label)}${l.topic_by_ai ? ' <small title="Nhân viên chọn “Khác”, AI xếp vào chủ đề này">(AI xếp)</small>' : ""}</span>
+      <span>· ${fmtDay(l.day)}</span>${satBadge(l.sat)}${l.sat_by === "hr" ? '<small title="Bạn đã sửa mức hài lòng">(đã sửa)</small>' : ""}
+      <span class="badge ${l.status === "new" ? "hot" : l.status === "doing" ? "warn" : "published"}">${FB_STATUS[l.status]}</span>
+      ${l.hidden ? '<span class="badge closed">Đã ẩn</span>' : ""}</div>
+    <div class="fbc">${esc(l.content)}</div>
+    ${l.reply ? `<div class="fbr"><b>Phản hồi của bạn (nhân viên xem được)</b>${esc(l.reply)}</div>` : ""}
+    <div class="row fba">
+      <select data-act="status" aria-label="Trạng thái">${Object.entries(FB_STATUS).map(([k, v]) => `<option value="${k}" ${k === l.status ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <select data-act="sat" aria-label="Mức hài lòng">${l.sat ? "" : `<option value="">Mức hài lòng: chưa chấm</option>`}
+        ${[1, 2, 3, 4, 5].map(k => `<option value="${k}" ${k === l.sat ? "selected" : ""}>${SAT_EMO[k]} ${SAT[k]}</option>`).join("")}</select>
+      <button class="ghost small" data-act="reply">${l.reply ? "Sửa phản hồi" : "Trả lời"}</button>
+      <button class="ghost small" data-act="hide">${l.hidden ? "Bỏ ẩn" : "Ẩn thư"}</button>
+    </div>
+    <form class="hidden" data-reply>
+      <textarea maxlength="2000" placeholder="Phản hồi sẽ hiện ở trang “Thư tôi đã gửi” của người gửi (bạn vẫn không biết họ là ai).">${esc(l.reply)}</textarea>
+      <div class="actions"><button class="small">Gửi phản hồi</button><button type="button" class="ghost small" data-act="cancel">Hủy</button></div>
+    </form></div>`;
+}
+
+function renderLetters() {
+  $("letters").innerHTML = LITEMS.map(letterHtml).join("");
+  $("noLetter").classList.toggle("hidden", LITEMS.length > 0);
+  $("noLetterText").textContent = filtered() ? "Không có thư nào khớp bộ lọc."
+    : B?.boxes.length ? "Chưa có thư góp ý nào. Hãy gửi link hộp thư cho nhân viên." : "Hãy tạo hộp thư ở tab “Hộp thư” trước.";
+  $("lMore").classList.toggle("hidden", !lMore);
+}
+
+async function updateLetter(id, body) {
+  try {
+    const l = await api(withOwner(`/api/fb/letters/${id}`), body);
+    const i = LITEMS.findIndex(x => x.id === l.id);
+    LITEMS[i] = l;
+    renderLetters();
+    loadBoxes().catch(() => {});
+  } catch (e) { $("err").textContent = e.message; }
+}
+
+$("letters").addEventListener("change", (e) => {
+  const sel = e.target.closest("select[data-act]"); if (!sel) return;
+  const id = +sel.closest(".fbl").dataset.id;
+  if (sel.dataset.act === "status") updateLetter(id, { status: sel.value });
+  if (sel.dataset.act === "sat" && sel.value) updateLetter(id, { sat: +sel.value });
+});
+$("letters").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const box = b.closest(".fbl"), id = +box.dataset.id, l = LITEMS.find(x => x.id === id);
+  if (b.dataset.act === "reply") { box.querySelector("[data-reply]").classList.remove("hidden"); box.querySelector("textarea").focus(); }
+  if (b.dataset.act === "cancel") box.querySelector("[data-reply]").classList.add("hidden");
+  if (b.dataset.act === "hide") updateLetter(id, { hidden: !l.hidden });
+});
+$("letters").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const box = e.target.closest(".fbl"), l = LITEMS.find(x => x.id === +box.dataset.id);
+  const reply = box.querySelector("textarea").value;
+  updateLetter(l.id, { reply, ...(reply.trim() && l.status === "new" ? { status: "done" } : {}) });
+});
+for (const k of ["fBox", "fTopic", "fStatus", "fSat", "fHidden"]) $(k).onchange = () => loadLetters();
+$("fClear").onclick = () => { resetFilters(); loadLetters(); };
+$("lMore").onclick = () => loadLetters(true);
+
+// ------------------------------------------------------ danh gia tinh hinh ----
+let STATS = null;
+const scopeQ = () => `scope=${encodeURIComponent($("aScope").value)}&period=${$("aPeriod").value}`;
+
+async function loadCharts() {
+  $("btnFbPdf").href = withOwner(`/feedback-report?${scopeQ()}`);
+  try { STATS = await api(withOwner(`/api/fb/stats?${scopeQ()}`)); renderCharts(); }
+  catch (e) { $("anaErr").textContent = e.message; }
+}
+
+function renderCharts() { $("charts").innerHTML = fbChartsHtml(STATS, $("aScope").value === "all"); }
+// Bam bieu do -> mo danh sach thu tuong ung
+$("charts").addEventListener("click", (e) => {
+  const sat = e.target.closest("[data-sat]")?.dataset.sat;
+  const link = e.target.closest("[data-box-link]")?.dataset.boxLink;
+  if (!sat && !link) return;
+  e.preventDefault();
+  const row = e.target.closest("tr");
+  resetFilters();
+  LF.period = $("aPeriod").value === "all" ? "" : $("aPeriod").value;
+  const box = link || row?.dataset.box || ($("aScope").value !== "all" ? $("aScope").value : "");
+  if (box) $("fBox").value = box;
+  if (row?.dataset.topic) $("fTopic").value = row.dataset.topic;
+  if (sat) $("fSat").value = sat;
+  showTab("letters");
+});
+
+async function loadAnalysis() {
+  $("report").classList.add("hidden");
+  try {
+    const { analysis } = await api(withOwner(`/api/fb/analysis?${scopeQ()}`));
+    if (analysis) renderFbReport(analysis);
+  } catch (e) { $("anaErr").textContent = e.message; }
+}
+
+function renderFbReport(a) { $("report").innerHTML = fbReportHtml(a); $("report").classList.remove("hidden"); }
+for (const k of ["aScope", "aPeriod"]) $(k).onchange = () => { $("anaErr").textContent = ""; loadCharts(); loadAnalysis(); };
+
+$("btnAnalyze").onclick = () => busy($("btnAnalyze"), "Đang phân tích…", async () => {
+  $("anaErr").textContent = "";
+  const prog = (t) => { $("anaProg").innerHTML = `<span class="spinner"></span> ${esc(t)}`; $("anaProg").classList.remove("hidden"); };
+  const body = { scope: $("aScope").value, period: $("aPeriod").value };
+  try {
+    prog("Đang bắt đầu…");
+    const st = await api(withOwner("/api/fb/analyze/start"), body);
+    const q = st.quota?.ana;
+    $("anaQuota").textContent = q && q.limit !== null ? `Còn ${Math.max(0, q.limit - q.used)}/${q.limit} lượt phân tích hôm nay` : "";
+    const usage = { tokens: 0, calls: 0 };
+    let done = st.total - st.unscored, remaining = st.unscored;
+    while (remaining > 0) {
+      prog(`AI đang chấm mức hài lòng từng thư… (${done}/${st.total})`);
+      const { r } = await aiStep(withOwner("/api/fb/analyze/score"), { ...body, run: st.run }, prog);
+      usage.tokens += r.usage.tokens; usage.calls += r.usage.calls;
+      if (!r.scored) break; // AI khong cham duoc them thu nao -> dung, tranh lap vo han
+      done += r.scored; remaining = r.remaining;
+    }
+    await loadCharts();
+    prog("AI đang viết đánh giá tình hình…");
+    const { r: a } = await aiStep(withOwner("/api/fb/analyze/summary"), { ...body, run: st.run, usage }, prog);
+    renderFbReport(a);
+    loadBoxes().catch(() => {});
+    $("report").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (e) { $("anaErr").textContent = e.message; }
+  finally { $("anaProg").classList.add("hidden"); }
+});
+
+(async () => {
+  await initPage({ active: "feedback", requireLogin: true, sidebar: OWNER ? "" : "feedback" });
+  if (OWNER && !ME.is_admin) { location.replace("/feedback"); return; }
+  if (!OWNER && !ME.can_feedback) { $("fbMain").classList.add("hidden"); $("notHr").classList.remove("hidden"); return; }
+  document.querySelectorAll(".owner").forEach(el => el.classList.toggle("hidden", !!OWNER));
+  try {
+    await loadBoxes();
+    const t = location.hash.slice(1);
+    if (["letters", "ana"].includes(t)) showTab(t);
+  } catch (e) { $("err").textContent = e.message; }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kết quả khảo sát – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap">
+  <div class="notice hidden" id="adminNote">Bạn đang xem khảo sát của người khác với quyền <b>quản trị viên</b>.</div>
+  <div class="err" id="err"></div>
+
+  <div class="row" style="justify-content:space-between">
+    <nav class="stab" role="tablist" style="margin:0;border:0">
+      <button class="active" data-tab="sum">Tóm tắt câu hỏi</button>
+      <button data-tab="ind">Phản hồi cá nhân</button>
+      <button data-tab="ai">✨ Phân tích bằng AI</button>
+    </nav>
+    <div class="row">
+      <a class="btn ghost small" id="btnCSV">⤓ Xuất CSV</a>
+      <a class="btn ghost small" id="btnPdf" target="_blank" rel="noopener">⤓ Báo cáo PDF</a>
+      <a class="btn small" id="btnShare">Chia sẻ</a>
+    </div>
+  </div>
+  <div style="border-bottom:1px solid var(--line);margin-bottom:1.2rem"></div>
+
+  <!-- Tom tat cau hoi -->
+  <section id="tab-sum">
+    <div class="stat-grid" id="kpis" style="margin-bottom:1rem"></div>
+    <div class="card" style="padding:.8rem 1.1rem">
+      <div class="row">
+        <span class="muted">Lọc theo câu trả lời:</span>
+        <select id="fq" style="width:auto;max-width:300px"><option value="">— Không lọc —</option></select>
+        <select id="fv" style="width:auto;max-width:240px" class="hidden"></select>
+        <button class="small ghost hidden" id="fClear">Bỏ lọc</button>
+      </div>
+    </div>
+    <div id="stats"></div>
+  </section>
+
+  <!-- Phan hoi ca nhan -->
+  <section id="tab-ind" class="hidden">
+    <div class="row" style="justify-content:space-between;margin-bottom:.8rem">
+      <span class="muted" id="indCount"></span>
+      <div class="seg" id="view"><button class="active" data-v="tbl">BẢNG</button><button data-v="one">TỪNG NGƯỜI</button></div>
+    </div>
+    <div class="notice hidden" id="anonInd">Khảo sát <b>ẩn danh</b>: chỉ hiện nội dung câu trả lời, không hiện tên hay email.</div>
+    <div class="card tbl-wrap" id="indTable" style="padding:.4rem .6rem"></div>
+    <div class="card hidden" id="indOne"></div>
+    <div class="actions" style="justify-content:center"><button class="ghost hidden" id="indMore">Xem thêm</button></div>
+  </section>
+
+  <!-- Phan tich AI -->
+  <section id="tab-ai" class="hidden">
+    <div class="card">
+      <div class="grid2">
+        <div><label for="decision" style="margin-top:0">Quyết định cần đưa ra</label><input type="text" id="decision" maxlength="500" placeholder="(không bắt buộc)"></div>
+        <div><label for="segment" style="margin-top:0">So sánh giữa các nhóm theo</label><select id="segment"></select></div>
+      </div>
+      <div class="actions"><button id="btnAnalyze">✨ Phân tích bằng AI</button><span class="muted" id="anaQuota"></span></div>
+      <div class="progress hidden" id="anaProg"></div>
+      <div class="err" id="anaErr"></div>
+      <p class="muted" style="margin-bottom:0">AI chỉ nhận nội dung câu trả lời, <b>không</b> nhận tên hay email người trả lời. Mọi con số do hệ thống tự tính.
+        <span id="hrNote"></span></p>
+    </div>
+    <div class="card hidden" id="report"></div>
+  </section>
+</main>
+
+<aside class="dr hidden" id="drawer" aria-label="Câu trả lời đầy đủ"></aside>
+
+<script src="/assets/app.js"></script>
+<script>
+const id = qs("id");
+let S = null, IND = [], indPage = 0, indMore = false, one = 0, view = "tbl";
+const FILTERABLE = ["single_choice", "multiple_choice", "dropdown", "scale", "rating", "nps"];
+const chartMode = {}; // kieu bieu do tung cau: h (thanh ngang) | v (cot doc)
+
+// ------------------------------------------------------------- tom tat cau hoi ----
+let lastStats = null;
+function renderStats() {
+  const r = lastStats;
+  $("kpis").innerHTML = `<div class="stat"><div class="label">Tổng câu trả lời</div><div class="kpi">${fmtInt(r.total)}</div></div>` +
+    (r.filter ? `<div class="stat"><div class="label">Khớp bộ lọc</div><div class="kpi">${fmtInt(r.n)}</div></div>` : "") +
+    `<div class="stat"><div class="label">Thời gian làm bài TB</div><div class="kpi" style="font-size:1.35rem;padding:.35rem 0">${r.avg_duration ? fmtDuration(r.avg_duration) : "–"}</div></div>` +
+    `<div class="stat"><div class="label">Số câu hỏi</div><div class="kpi">${S.questions.length}</div></div>`;
+  $("fClear").classList.toggle("hidden", !r.filter);
+  $("stats").innerHTML = r.n ? r.stats.map((st, i) => `<div class="qc">
+      <div class="qh"><small>Câu ${i + 1} · ${TYPE_LABEL[st.type]} · ${st.answered} phản hồi</small>
+        ${st.type === "open_text" ? "" : `<select data-ct="${st.id}" aria-label="Kiểu biểu đồ"><option value="h">Thanh ngang</option>
+          <option value="v" ${chartMode[st.id] === "v" ? "selected" : ""}>Cột dọc</option></select>`}</div>
+      <h3>${esc(st.question)}</h3>${renderStat(st, chartMode[st.id] || "h")}</div>`).join("")
+    : `<div class="card empty"><div class="ico">!</div><p>${r.total ? "Không có câu trả lời nào khớp bộ lọc."
+        : "Chưa có câu trả lời nào. Hãy gửi link khảo sát cho mọi người."}</p>${r.total ? "" : `<a class="btn" href="/share?id=${id}">Lấy link khảo sát</a>`}</div>`;
+}
+$("stats").addEventListener("change", (e) => {
+  const sel = e.target.closest("select[data-ct]"); if (!sel) return;
+  chartMode[sel.dataset.ct] = sel.value; renderStats();
+});
+
+async function loadStats() {
+  const fq = $("fq").value, fv = $("fv").value;
+  lastStats = await api(`/api/surveys/${id}/results` + (fq && fv ? `?fq=${encodeURIComponent(fq)}&fv=${encodeURIComponent(fv)}` : ""));
+  renderStats();
+}
+
+function setupFilter() {
+  for (const q of S.questions.filter(q => FILTERABLE.includes(q.type))) $("fq").add(new Option(`Câu ${S.questions.indexOf(q) + 1}: ${q.question}`.slice(0, 70), q.id));
+  $("fq").onchange = () => {
+    const q = S.questions.find(q => q.id === $("fq").value);
+    $("fv").innerHTML = "";
+    if (!q) { $("fv").classList.add("hidden"); return loadStats(); }
+    const vals = q.options.length ? q.options : q.type === "nps" ? [...Array(11).keys()].map(String) : ["1", "2", "3", "4", "5"];
+    for (const v of vals) $("fv").add(new Option(q.type === "rating" ? `${v} sao` : v, v));
+    $("fv").classList.remove("hidden");
+    loadStats();
+  };
+  $("fv").onchange = () => loadStats();
+  $("fClear").onclick = () => { $("fq").value = ""; $("fq").onchange(); };
+}
+
+// ------------------------------------------------------------ phan hoi ca nhan ----
+const ansText = (v) => (Array.isArray(v) ? v.join("; ") : v ?? "");
+const fmtAns = (q, v) => (v === undefined || v === "" ? "—" : q.type === "rating" ? `${v} sao` : ansText(v));
+
+function fullAnswer(r) {
+  return `<span class="badge published">Hoàn thành</span>
+    <p class="muted" style="margin:.6rem 0 0">Người trả lời #${r.no}${r.name ? ` · <b>${esc(r.name)}</b> (${esc(r.email)})` : ""}<br>
+      Gửi lúc ${fmtDate(r.created)} · Thời gian làm bài: ${fmtDuration(r.duration)}</p>
+    ${S.questions.map((q, k) => `<div class="ans"><b>${k + 1}. ${esc(q.question)}</b><div>${esc(fmtAns(q, r.answers[q.id]))}</div></div>`).join("")}`;
+}
+
+function openDrawer(i) {
+  const r = IND[i]; if (!r) return;
+  $("drawer").innerHTML = `<div class="drh"><b>Câu trả lời đầy đủ</b><button class="icon" data-a="close" aria-label="Đóng">✕</button></div>${fullAnswer(r)}`;
+  $("drawer").classList.remove("hidden");
+}
+$("drawer").onclick = (e) => { if (e.target.closest('[data-a="close"]')) $("drawer").classList.add("hidden"); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("drawer").classList.add("hidden"); });
+
+function renderInd(total) {
+  $("indCount").textContent = `NGƯỜI TRẢ LỜI: ${fmtInt(total)}`;
+  $("anonInd").classList.toggle("hidden", !S.anonymous);
+  $("indMore").classList.toggle("hidden", !indMore || view !== "tbl");
+  $("indTable").classList.toggle("hidden", view !== "tbl");
+  $("indOne").classList.toggle("hidden", view !== "one");
+  if (!IND.length) { $("indTable").innerHTML = `<div class="empty">Chưa có ai trả lời.</div>`; $("indOne").innerHTML = $("indTable").innerHTML; return; }
+  const named = !S.anonymous;
+  $("indTable").innerHTML = `<table><thead><tr><th>#</th><th>Gửi lúc</th><th>Thời gian làm</th>${named ? "<th>Người trả lời</th>" : ""}
+    ${S.questions.map((q, k) => `<th title="${esc(q.question)}">Câu ${k + 1}</th>`).join("")}<th></th></tr></thead><tbody>` +
+    IND.map((r, i) => `<tr class="click" data-i="${i}"><td class="muted">${r.no}</td><td class="muted" style="white-space:nowrap">${fmtDate(r.created)}</td>
+      <td class="muted" style="white-space:nowrap">${fmtDuration(r.duration)}</td>${named ? `<td><div class="cell">${esc(r.name)}</div></td>` : ""}
+      ${S.questions.map(q => `<td><div class="cell" title="${esc(fmtAns(q, r.answers[q.id]))}">${esc(fmtAns(q, r.answers[q.id]))}</div></td>`).join("")}
+      <td><button class="icon" aria-label="Xem câu trả lời #${r.no}">→</button></td></tr>`).join("") + `</tbody></table>`;
+  const r = IND[one];
+  $("indOne").innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:.4rem">
+      <button class="ghost small" data-a="prev" ${one === 0 ? "disabled" : ""}>‹ Mới hơn</button>
+      <span class="muted">${one + 1} / ${IND.length}${indMore ? "+" : ""}</span>
+      <button class="ghost small" data-a="next" ${one >= IND.length - 1 && !indMore ? "disabled" : ""}>Cũ hơn ›</button></div>${fullAnswer(r)}`;
+}
+
+let indTotal = 0;
+async function loadInd(reset = true) {
+  if (reset) { IND = []; indPage = 0; one = 0; }
+  const r = await api(`/api/surveys/${id}/responses?page=${indPage}`);
+  IND.push(...r.items); indMore = r.more; indTotal = r.total;
+  renderInd(indTotal);
+}
+$("indTable").onclick = (e) => { const tr = e.target.closest("tr[data-i]"); if (tr) openDrawer(+tr.dataset.i); };
+$("indOne").onclick = async (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  if (b.dataset.a === "prev" && one > 0) one--;
+  if (b.dataset.a === "next") {
+    if (one >= IND.length - 1 && indMore) { indPage++; await loadInd(false); }
+    if (one < IND.length - 1) one++;
+  }
+  renderInd(indTotal);
+};
+$("view").onclick = (e) => {
+  const b = e.target.closest("button[data-v]"); if (!b) return;
+  view = b.dataset.v;
+  $("view").querySelectorAll("button").forEach(x => x.classList.toggle("active", x === b));
+  renderInd(indTotal);
+};
+$("indMore").onclick = () => { indPage++; loadInd(false).catch(e => $("err").textContent = e.message); };
+
+// -------------------------------------------------------------- phan tich AI ----
+async function showAnaQuota() {
+  try { const q = (await api("/api/my/quota")).ana; $("anaQuota").textContent = q.limit === null ? "" : `Còn ${Math.max(0, q.limit - q.used)}/${q.limit} lượt phân tích hôm nay`; }
+  catch { /* bo qua */ }
+}
+
+$("btnAnalyze").onclick = () => busy($("btnAnalyze"), "Đang phân tích…", async () => {
+  $("anaErr").textContent = "";
+  const prog = $("anaProg"), base = `/api/surveys/${id}/analyze`;
+  const status = (msg) => { prog.innerHTML = `<span class="spinner"></span> ${esc(msg)}`; };
+  prog.classList.remove("hidden");
+  const usage = { tokens: 0, calls: 0, waited: 0 }, started = Date.now();
+  try {
+    status("Đang chuẩn bị…");
+    const start = await api(`${base}/start`, {});
+    const themes = {};
+    for (const [i, qid] of start.open_questions.entries()) {
+      status(`Đang nhóm chủ đề câu hỏi mở ${i + 1}/${start.open_questions.length}…`);
+      const { r, waited } = await aiStep(`${base}/themes`, { run: start.run, qid }, status);
+      themes[qid] = { themes: r.themes, no_content: r.no_content };
+      usage.tokens += r.usage.tokens; usage.calls += r.usage.calls; usage.waited += waited;
+    }
+    status("Đang viết tóm tắt…");
+    const { r: a, waited } = await aiStep(`${base}/summary`, { run: start.run, themes, decision: $("decision").value, segment: $("segment").value,
+      usage: { ...usage, seconds: Math.round((Date.now() - started) / 100) / 10 } }, status);
+    a.usage.waited += waited;
+    a.usage.seconds = Math.round((Date.now() - started) / 100) / 10;
+    S.analysis = a;
+    $("report").classList.remove("hidden");
+    renderReport($("report"), a);
+  } catch (e) { $("anaErr").textContent = e.message; }
+  finally { prog.classList.add("hidden"); showAnaQuota(); }
+});
+
+// ------------------------------------------------------------------ khoi dong ----
+const loaded = {};
+document.querySelector(".stab").onclick = (e) => {
+  const b = e.target.closest("button[data-tab]"); if (!b) return;
+  document.querySelectorAll(".stab button").forEach(x => x.classList.toggle("active", x === b));
+  for (const t of ["sum", "ind", "ai"]) $(`tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab);
+  if (b.dataset.tab === "ind" && !loaded.ind) { loaded.ind = true; loadInd().catch(err => $("err").textContent = err.message); }
+};
+
+(async () => {
+  await initPage({ active: "dashboard", requireLogin: true });
+  try {
+    S = await api(`/api/surveys/${id}`);
+    if (S.status === "draft") return location.replace(S.is_owner ? `/edit?id=${id}` : "/dashboard");
+    surveyBar(S, 2);
+    $("adminNote").classList.toggle("hidden", S.is_owner);
+    $("btnCSV").href = `/api/surveys/${S.id}/export`;
+    $("btnPdf").href = `/report?id=${S.id}`;
+    $("btnShare").href = `/share?id=${S.id}`;
+    await loadStats();
+    setupFilter();
+    $("decision").value = S.analysis?.decision ?? S.decision ?? "";
+    $("segment").add(new Option("Không so sánh", ""));
+    for (const q of S.questions.filter(q => q.type === "single_choice" || q.type === "dropdown")) {
+      $("segment").add(new Option(`[${q.id}] ${q.question}`.slice(0, 70), q.id));
+    }
+    $("segment").value = S.analysis?.segments?.qid || (["single_choice", "dropdown"].includes(S.questions[0]?.type) ? S.questions[0].id : "");
+    $("hrNote").textContent = S.topic !== "khac" ? "Khảo sát nhân sự: báo cáo có thêm mức nguy cơ nghỉ việc và việc nên làm ngay." : "";
+    if (S.analysis) { $("report").classList.remove("hidden"); renderReport($("report"), S.analysis); }
+    showAnaQuota();
+  } catch (e) {
+    document.querySelector("main").innerHTML = `<div class="card empty">${esc(e.message)}<br><a href="/dashboard">← Về khảo sát của tôi</a></div>`;
+  }
+})();
+</script>
+</body>
+</html>

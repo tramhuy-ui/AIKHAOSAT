@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thư góp ý tôi đã gửi – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap narrow">
+  <h1 style="margin-bottom:.2rem">Thư góp ý tôi đã gửi</h1>
+  <p class="muted" style="margin-top:0">Chỉ bạn thấy trang này. Người nhận không biết các thư này do bạn gửi.</p>
+  <div class="err" id="err"></div>
+  <div class="card">
+    <div id="list"></div>
+    <div class="empty hidden" id="empty"><div class="ico">✉</div><p>Bạn chưa gửi góp ý nào. Hãy mở link hộp thư góp ý mà công ty gửi cho bạn.</p></div>
+  </div>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+(async () => {
+  await initPage({ requireLogin: true });
+  try {
+    const items = await api("/api/fb/mine");
+    $("empty").classList.toggle("hidden", items.length > 0);
+    $("list").innerHTML = items.map(l => `<div class="fbl">
+      <div class="row fbh"><b>${esc(l.box_name)}</b>${l.title ? `<span>· ${esc(l.title)}</span>` : ""}<span>· ${esc(l.topic_label)}</span><span>· ${fmtDate(l.created)}</span>
+        <span class="badge ${l.status === "new" ? "hot" : l.status === "doing" ? "warn" : "published"}">${FB_STATUS[l.status]}</span></div>
+      <div class="fbc">${esc(l.content)}</div>
+      ${l.reply ? `<div class="fbr"><b>Phản hồi từ người nhận · ${fmtDate(l.replied_at)}</b>${esc(l.reply)}</div>` : '<p class="muted" style="margin:0">Chưa có phản hồi.</p>'}
+    </div>`).join("");
+  } catch (e) { $("err").textContent = e.message; }
+})();
+</script>
+</body>
+</html>

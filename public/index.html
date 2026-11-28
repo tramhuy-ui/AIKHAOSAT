@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KhảoSát AI – Khảo sát nhân sự, giữ chân nhân viên</title>
+<meta name="description" content="Tạo khảo sát nhân viên từ 20 mẫu nhân sự hoặc để AI gợi ý câu hỏi. AI nhóm ý kiến, tóm tắt vấn đề và chỉ ra nguy cơ nghỉ việc.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<section class="hero2">
+  <h1>Lắng nghe nhân viên. Giữ chân người giỏi.</h1>
+  <p class="lead">Tạo khảo sát nhân sự từ thư viện mẫu hoặc để AI gợi ý câu hỏi. Khi có câu trả lời, AI nhóm ý kiến, tóm tắt vấn đề và chỉ ra nguy cơ nghỉ việc.</p>
+  <div class="actions" style="justify-content:center" id="cta"></div>
+  <form class="search-box" id="searchForm" role="search">
+    <input type="search" id="q" placeholder="Tìm khảo sát đang mở… (không cần gõ dấu)" aria-label="Từ khóa">
+    <button>Tìm</button>
+  </form>
+</section>
+
+<main class="wrap">
+  <div class="row" style="margin-top:.4rem">
+    <div class="chips" id="topics" style="flex:1"></div>
+    <select id="sort" style="width:auto" aria-label="Sắp xếp">
+      <option value="new">Mới nhất</option>
+      <option value="popular">Nhiều người trả lời</option>
+    </select>
+  </div>
+  <div class="cards" id="results"></div>
+  <div class="card empty hidden" id="empty"><div class="ico">?</div><p>Không tìm thấy khảo sát nào phù hợp.</p></div>
+  <div class="actions" style="justify-content:center"><button class="ghost hidden" id="more">Xem thêm</button></div>
+  <div class="err" id="err"></div>
+</main>
+
+<section class="ls">
+  <span class="eb">Cách hoạt động</span>
+  <h2>Từ câu hỏi đến việc cần làm trong 3 bước</h2>
+  <div class="g3">
+    <div class="lc"><span class="num">1</span><h3>Tạo khảo sát</h3><p>Chọn 1 trong 20 mẫu nhân sự (gắn kết, eNPS, ý định gắn bó, nghỉ việc…), để AI gợi ý câu hỏi từ ý tưởng của bạn, hoặc tự soạn từ đầu.</p></div>
+    <div class="lc"><span class="num">2</span><h3>Gửi cho nhân viên</h3><p>Chia sẻ bằng link hoặc mã QR. Mỗi người trả lời một lần. Các mẫu nhân sự mặc định ẩn danh để nhân viên dám nói thật.</p></div>
+    <div class="lc"><span class="num">3</span><h3>AI phân tích</h3><p>Biểu đồ cho từng câu, so sánh theo phòng ban hay thâm niên, AI tóm tắt vấn đề, đánh giá nguy cơ nghỉ việc và gợi ý việc nên làm ngay.</p></div>
+  </div>
+</section>
+
+<section class="ls" style="padding-top:0">
+  <div class="dark">
+    <h2>Cam kết dùng AI có trách nhiệm</h2>
+    <ul>
+      <li><b>AI không nhận tên hay email</b> của người trả lời, chỉ nhận nội dung câu trả lời.</li>
+      <li><b>Mọi con số do hệ thống tự tính</b>, AI chỉ nhóm ý kiến và viết tóm tắt. Mỗi nhận định đều kèm mã bằng chứng để bạn kiểm tra lại.</li>
+      <li><b>Nhóm dưới 8 người không bị kết luận</b>, để tránh đoán ra ai đã trả lời gì.</li>
+      <li><b>AI chỉ gợi ý</b>: người tạo luôn xem lại và chỉnh sửa câu hỏi trước khi gửi đi.</li>
+    </ul>
+  </div>
+</section>
+
+<footer class="ft">
+  <div class="fc">
+    <div><b>Sản phẩm</b><a href="/create?mode=tpl">Thư viện mẫu nhân sự</a><a href="/create">Tạo khảo sát với AI</a><a href="/">Tìm khảo sát</a></div>
+    <div><b>Tài khoản</b><a href="/dashboard">Khảo sát của tôi</a><a href="/answered">Khảo sát đã trả lời</a></div>
+    <div><b>Pháp lý</b><a href="/terms">Điều khoản sử dụng</a><a href="/privacy">Chính sách quyền riêng tư</a></div>
+  </div>
+  <p>KhảoSát AI – bài tập cuối kỳ. AI do Groq cung cấp.</p>
+</footer>
+<script src="/assets/app.js"></script>
+<script>
+let page = 0, topic = "";
+
+async function search(reset = true) {
+  if (reset) { page = 0; $("results").innerHTML = ""; }
+  $("err").textContent = "";
+  try {
+    const p = new URLSearchParams({ q: $("q").value, topic, sort: $("sort").value, page });
+    const r = await api(`/api/search?${p}`);
+    $("results").insertAdjacentHTML("beforeend", r.items.map(s => `
+      <a class="scard" href="/s/${s.id}">
+        <div class="row"><span class="badge">${esc(s.topic_label)}</span>${s.answered ? '<span class="badge published">Đã trả lời</span>' : ""}${s.anonymous ? '<span class="badge anon">Ẩn danh</span>' : ""}</div>
+        <h4>${esc(s.title)}</h4>
+        <p>${esc(s.description) || "<i>Không có mô tả</i>"}</p>
+        <div class="muted">Bởi ${esc(s.owner_name)} · ${fmtInt(s.n)} lượt trả lời · ${fmtDate(s.published_at)}${s.closes_at ? ` · ⏰ ${fmtLeft(s.closes_at)}` : ""}</div>
+      </a>`).join(""));
+    $("empty").classList.toggle("hidden", !!$("results").children.length);
+    $("more").classList.toggle("hidden", !r.more);
+  } catch (e) { $("err").textContent = e.message; }
+}
+
+(async () => {
+  await initPage({ active: "search" });
+  $("cta").innerHTML = ME
+    ? `<a class="btn" href="/create">+ Tạo khảo sát</a><a class="btn ol" href="/create?mode=tpl">Xem thư viện mẫu</a>`
+    : `<a class="btn" href="/register">Bắt đầu miễn phí</a><a class="btn ol" href="/login">Đăng nhập</a>`;
+  const topics = await api("/api/topics");
+  $("topics").innerHTML = `<button class="chip active" data-t="">Tất cả</button>` +
+    Object.entries(topics).map(([k, v]) => `<button class="chip" data-t="${k}">${esc(v)}</button>`).join("");
+  $("topics").onclick = (e) => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    topic = b.dataset.t;
+    $("topics").querySelectorAll(".chip").forEach(c => c.classList.toggle("active", c === b));
+    search();
+  };
+  $("searchForm").onsubmit = (e) => { e.preventDefault(); search(); };
+  $("sort").onchange = () => search();
+  $("more").onclick = () => { page++; search(false); };
+  search();
+})();
+</script>
+</body>
+</html>

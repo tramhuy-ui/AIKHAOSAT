@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Khảo sát – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap narrow">
+  <div class="card" id="loading"><p class="muted">Đang tải khảo sát…</p></div>
+
+  <div class="card empty hidden" id="message">
+    <div class="ico" id="msgIcon">✓</div>
+    <h2 id="msgTitle"></h2>
+    <p class="muted" id="msgText"></p>
+    <div class="actions" style="justify-content:center" id="msgActions"></div>
+  </div>
+
+  <div class="hidden" id="surveyView">
+    <div class="notice warn hidden" id="previewNote">Chế độ <b>xem trước</b>: đây là giao diện người trả lời sẽ thấy. Câu trả lời sẽ không được lưu.</div>
+    <div class="card form-card">
+      <div class="row"><span class="badge" id="topic"></span><span id="anonBadge"></span></div>
+      <h1 id="title"></h1>
+      <p id="description" style="white-space:pre-wrap"></p>
+      <p class="muted" id="owner"></p>
+      <div class="notice" id="privacy"></div>
+      <p class="muted">Câu có dấu <span class="req">*</span> là bắt buộc.</p>
+    </div>
+    <form id="form">
+      <div class="card" id="questions"></div>
+      <div class="actions" id="submitRow">
+        <button id="btnSubmit">Gửi câu trả lời</button>
+        <span class="spacer"></span>
+        <button type="button" class="icon" id="btnReport">Báo cáo vi phạm</button>
+      </div>
+      <div class="err" id="err"></div>
+    </form>
+  </div>
+</main>
+
+<dialog id="reportDialog">
+  <h2>Báo cáo khảo sát</h2>
+  <p class="muted">Khảo sát có nội dung lừa đảo, xúc phạm, xin thông tin nhạy cảm (mật khẩu, số thẻ…) hoặc vi phạm khác? Hãy cho quản trị viên biết.</p>
+  <label for="reason">Lý do</label>
+  <textarea id="reason" maxlength="500" placeholder="Mô tả ngắn lý do…"></textarea>
+  <div class="err" id="reportErr"></div>
+  <div class="actions">
+    <button id="btnSendReport">Gửi báo cáo</button>
+    <button class="ghost" type="button" onclick="this.closest('dialog').close()">Hủy</button>
+  </div>
+</dialog>
+
+<script src="/assets/app.js"></script>
+<script>
+const id = (location.pathname.match(/\/s\/([a-f0-9]{10})/) || [])[1] || qs("id");
+let S = null, startedAt = 0;
+
+function show(icon, title, text, actions = "") {
+  $("loading").classList.add("hidden"); $("surveyView").classList.add("hidden");
+  $("msgIcon").textContent = icon; $("msgTitle").textContent = title; $("msgText").innerHTML = text;
+  $("msgActions").innerHTML = actions;
+  $("message").classList.remove("hidden");
+  window.scrollTo(0, 0);
+}
+
+function renderSurvey() {
+  document.title = `${S.title} – KhảoSát AI`;
+  $("topic").textContent = S.topic_label;
+  $("anonBadge").innerHTML = S.anonymous ? '<span class="badge anon">Ẩn danh</span>' : "";
+  $("title").textContent = S.title;
+  $("description").textContent = S.description;
+  $("owner").textContent = `Người tạo: ${S.owner_name} · ${S.questions.length} câu hỏi`;
+  if (S.closes_at && S.status === "published") {
+    $("owner").insertAdjacentHTML("afterend", `<div class="notice warn" id="deadline">⏰ Hạn chót: <b>${fmtDate(S.closes_at)}</b> (${fmtLeft(S.closes_at)})</div>`);
+  }
+  $("privacy").textContent = S.anonymous
+    ? "Khảo sát ẩn danh: người tạo KHÔNG thấy tên hay email của bạn. Hệ thống chỉ ghi nhận để mỗi người trả lời một lần. Câu trả lời có thể được AI (Groq) hỗ trợ tổng hợp, không kèm danh tính."
+    : `Người tạo khảo sát sẽ thấy họ tên và email của bạn (${ME?.email || "tài khoản của bạn"}) cùng câu trả lời. Câu trả lời có thể được AI (Groq) hỗ trợ tổng hợp, không kèm danh tính.`;
+  renderQuestionInputs($("questions"), S.questions);
+  startedAt = Date.now();
+  $("loading").classList.add("hidden");
+  $("surveyView").classList.remove("hidden");
+}
+
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  const answers = collectAnswers($("form"), S.questions);
+  const missing = checkRequired($("form"), S.questions, answers);
+  if (missing.length) {
+    $("err").textContent = `Vui lòng trả lời các câu bắt buộc: ${missing.join(", ")}.`;
+    document.querySelector(".q.invalid")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  busy($("btnSubmit"), "Đang gửi…", async () => {
+    $("err").textContent = "";
+    try {
+      await api(`/api/public/surveys/${id}/responses`, { answers, duration: Math.round((Date.now() - startedAt) / 1000) });
+      show("✓", "Cảm ơn bạn!", "Câu trả lời của bạn đã được ghi nhận.", `<a class="btn" href="/">Tìm khảo sát khác</a><a class="btn ghost" href="/answered">Khảo sát đã trả lời</a>`);
+    } catch (err) {
+      if (err.status === 409) show("✓", "Bạn đã trả lời rồi", esc(err.message));
+      else if (err.status === 401) location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+      else $("err").textContent = err.message;
+    }
+  });
+};
+
+$("btnReport").onclick = () => { $("reportErr").textContent = ""; $("reportDialog").showModal(); };
+$("btnSendReport").onclick = () => busy($("btnSendReport"), "Đang gửi…", async () => {
+  try {
+    await api(`/api/public/surveys/${id}/report`, { reason: $("reason").value });
+    $("reportDialog").close();
+    $("btnReport").textContent = "Đã gửi báo cáo"; $("btnReport").disabled = true;
+  } catch (e) { $("reportErr").textContent = e.message; }
+});
+
+(async () => {
+  await initPage({});
+  if (!id) return show("!", "Link không hợp lệ", "Hãy kiểm tra lại đường link khảo sát.");
+  try { S = await api(`/api/public/surveys/${id}`); }
+  catch (e) { return show("!", "Không tìm thấy khảo sát", "Khảo sát có thể đã bị xóa hoặc link không đúng.", `<a class="btn" href="/">Tìm khảo sát khác</a>`); }
+  const v = S.viewer, next = encodeURIComponent(location.pathname);
+
+  if (S.preview) {                                   // ban nhap: nguoi tao xem truoc
+    renderSurvey();
+    $("previewNote").classList.remove("hidden");
+    $("submitRow").innerHTML = `<a class="btn ghost" href="/edit?id=${id}">← Quay lại soạn</a>`;
+    return;
+  }
+  if (S.status === "closed") {
+    return show("🔒", "Khảo sát đã đóng", S.successor ? "Khảo sát này đã có phiên bản mới." : "Khảo sát không còn nhận câu trả lời. Cảm ơn bạn đã quan tâm.",
+      (S.successor ? `<a class="btn" href="/s/${S.successor}">Đến phiên bản mới</a>` : "") + `<a class="btn ghost" href="/">Tìm khảo sát khác</a>`);
+  }
+  if (!v.logged_in) {
+    return show("👋", S.title, `${esc(S.description) || ""}<br><br>Khảo sát gồm ${S.questions.length} câu hỏi, do <b>${esc(S.owner_name)}</b> tạo.<br>Bạn cần đăng nhập để trả lời.`,
+      `<a class="btn" href="/login?next=${next}">Đăng nhập</a><a class="btn ghost" href="/register?next=${next}">Đăng ký</a>`);
+  }
+  if (v.is_owner) {
+    renderSurvey();
+    $("previewNote").innerHTML = "Bạn là <b>người tạo</b> khảo sát này nên không thể tự trả lời. Đây là giao diện người trả lời sẽ thấy.";
+    $("previewNote").classList.remove("hidden");
+    $("submitRow").innerHTML = `<a class="btn" href="/results?id=${id}">Xem kết quả</a>`;
+    return;
+  }
+  if (v.answered) return show("✓", "Bạn đã trả lời khảo sát này", "Cảm ơn bạn đã tham gia!", `<a class="btn" href="/">Tìm khảo sát khác</a>`);
+  renderSurvey();
+  if (v.reported) { $("btnReport").textContent = "Đã gửi báo cáo"; $("btnReport").disabled = true; }
+})();
+</script>
+</body>
+</html>

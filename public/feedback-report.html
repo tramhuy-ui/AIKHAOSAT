@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Báo cáo hộp thư góp ý – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap">
+  <div class="card printbar noprint">
+    <div><b>Báo cáo đánh giá tình hình từ hộp thư góp ý</b>
+      <p class="muted" style="margin:.2rem 0 0">Bấm <b>In / Lưu PDF</b>, rồi ở mục máy in chọn <b>“Lưu thành PDF”</b> (Save as PDF) để tải file về.</p></div>
+    <div class="row"><button id="btnPrint">🖨 In / Lưu PDF</button><a class="btn ghost" id="back">← Quay lại hộp thư</a></div>
+  </div>
+  <div class="err" id="err"></div>
+  <article id="doc" class="pdoc"></article>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+const scope = qs("scope") || "all", period = ["30", "90", "all"].includes(qs("period")) ? qs("period") : "30";
+const OWNER = /^\d+$/.test(qs("owner") || "") ? qs("owner") : "";
+const withOwner = (p) => OWNER ? p + (p.includes("?") ? "&" : "?") + "owner=" + OWNER : p;
+const PERIOD = { 30: "30 ngày qua", 90: "90 ngày qua", all: "Toàn bộ thời gian" };
+$("btnPrint").onclick = () => window.print();
+$("back").href = withOwner("/feedback") + "#ana";
+
+(async () => {
+  await initPage({ active: "feedback", requireLogin: true });
+  try {
+    const q = `scope=${encodeURIComponent(scope)}&period=${period}`;
+    const [B, s, { analysis: a }] = await Promise.all([api(withOwner("/api/fb/boxes")), api(withOwner(`/api/fb/stats?${q}`)), api(withOwner(`/api/fb/analysis?${q}`))]);
+    const scopeName = scope === "all" ? "Tất cả phòng ban" : B.boxes.find(b => b.id === scope)?.name || "–";
+    document.title = `Báo cáo hộp thư góp ý – ${scopeName}`;
+    const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+    let html = `<header class="pcover">
+      <div class="pbrand">KhảoSát AI · Báo cáo hộp thư góp ý</div>
+      <h1>Đánh giá tình hình: ${esc(scopeName)}</h1>
+      <table class="pmeta">${B.title ? row("Đơn vị", esc(B.title)) : ""}${row("Phạm vi", esc(scopeName))}${row("Khoảng thời gian", PERIOD[period])}
+        ${row("Số thư góp ý", `${fmtInt(s.n)} (${s.scored} đã chấm mức hài lòng)`)}${row("Ngày xuất báo cáo", fmtDate(Date.now() / 1000))}</table>
+      <p class="muted">Thư góp ý được gửi ẩn danh. Mức hài lòng thể hiện trong thư góp ý, không đại diện cho toàn bộ nhân viên.</p>
+    </header>`;
+    html += `<h2>1. Số liệu và biểu đồ</h2>` + fbChartsHtml(s, scope === "all");
+    html += `<h2 class="pbreak">2. Đánh giá của AI</h2>` + (a ? `<div class="card">${fbReportHtml(a)}</div>`
+      : `<p class="muted">Chưa có bản đánh giá AI cho phạm vi và khoảng thời gian này. Vào Hộp thư góp ý → “✨ Đánh giá tình hình” để tạo, rồi xuất lại báo cáo.</p>`);
+    html += `<footer class="pfoot">Báo cáo tạo bởi KhảoSát AI · ${esc(location.host)} · Phân tích AI chỉ mang tính tham khảo.</footer>`;
+    $("doc").innerHTML = html;
+  } catch (e) { $("err").textContent = e.message; }
+})();
+</script>
+</body>
+</html>

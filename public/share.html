@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chia sẻ khảo sát – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap">
+  <div class="notice hidden" id="adminNote">Bạn đang xem khảo sát của người khác với quyền <b>quản trị viên</b>.</div>
+  <div class="notice ok hidden" id="pubNote">🎉 Đã đăng khảo sát! Gửi link hoặc mã QR bên dưới cho nhân viên.</div>
+  <div class="err" id="err"></div>
+
+  <div class="card empty hidden" id="draftBox"><div class="ico">!</div>
+    <h2>Khảo sát chưa được đăng</h2><p>Đăng khảo sát để nhận link gửi cho người trả lời.</p>
+    <a class="btn" id="toEdit">Quay lại soạn và đăng</a></div>
+
+  <div class="hidden" id="liveBox">
+    <div class="ready">
+      <div class="card">
+        <h2 id="readyTitle">Khảo sát đã sẵn sàng để gửi đi</h2>
+        <p class="muted" id="meta"></p>
+        <div class="linkrow">
+          <input type="text" id="link" readonly aria-label="Link khảo sát">
+          <button class="small" id="btnCopy">Sao chép link</button>
+          <a class="btn ghost small" id="btnOpen" target="_blank" rel="noopener">Mở trang trả lời</a>
+        </div>
+        <div class="notice" id="howTo"></div>
+      </div>
+      <div class="card center">
+        <h3 style="margin-top:0">Mã QR</h3>
+        <div class="qr-box"><canvas id="qrCanvas" aria-label="Mã QR của link khảo sát"></canvas></div>
+        <div class="actions" style="justify-content:center"><a class="btn ghost small" id="qrDownload" download="khaosat-qr.png">Tải ảnh PNG</a></div>
+        <p class="muted hidden" id="qrErr">Không tải được thư viện tạo mã QR. Kiểm tra kết nối mạng.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:1rem" id="deadlineCard">
+      <h2>Hạn chót</h2>
+      <div id="dlOpen" class="hidden">
+        <p class="muted" style="margin-top:0" id="dlState"></p>
+        <div class="row">
+          <label for="dlInput" style="margin:0">Tự động đóng lúc</label>
+          <input type="datetime-local" id="dlInput" style="width:auto">
+          <button class="small" id="btnDl">Lưu hạn chót</button>
+          <button class="small ghost hidden" id="btnDlClear">Bỏ hạn chót</button>
+        </div>
+        <p class="muted" style="margin-bottom:0">Đến giờ này khảo sát tự đóng, không nhận thêm câu trả lời. Người trả lời sẽ thấy thời gian còn lại.</p>
+      </div>
+      <div id="dlClosed" class="hidden">
+        <p class="muted" style="margin-top:0" id="dlClosedState"></p>
+        <div class="row">
+          <label for="dlReopen" style="margin:0">Hạn chót mới <small>(không bắt buộc)</small></label>
+          <input type="datetime-local" id="dlReopen" style="width:auto">
+          <button class="small" id="btnReopen">Mở lại khảo sát</button>
+        </div>
+      </div>
+      <div class="err" id="dlErr"></div>
+    </div>
+
+    <div class="card" style="margin-top:1rem">
+      <h2>Quản lý khảo sát</h2>
+      <div class="actions" style="margin-top:.4rem">
+        <a class="btn ol small" id="btnResults">Xem kết quả</a>
+        <a class="btn ghost small" id="btnCSV">Xuất CSV</a>
+        <button class="ghost small owner" id="btnRevise">Sửa nội dung (tạo phiên bản mới)</button>
+        <button class="ghost small" id="btnClose">Đóng khảo sát</button>
+        <button class="danger small" id="btnDelete">Xóa khảo sát</button>
+      </div>
+      <p class="muted" style="margin-top:.8rem">Khảo sát đã đăng không sửa được. "Sửa nội dung" tạo một bản nháp mới (link mới, bắt đầu lại từ 0 câu trả lời); bản hiện tại tự đóng khi bạn đăng bản mới.</p>
+      <div class="muted" id="versions"></div>
+    </div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="/assets/app.js"></script>
+<script>
+const id = qs("id");
+let S = null;
+
+function render() {
+  if (S.status === "draft") {
+    $("draftBox").classList.remove("hidden"); $("toEdit").href = `/edit?id=${id}`;
+    return;
+  }
+  $("liveBox").classList.remove("hidden");
+  const link = `${location.origin}/s/${S.id}`;
+  $("link").value = link; $("btnOpen").href = link;
+  $("readyTitle").textContent = S.status === "closed" ? "Khảo sát đã đóng" : "Khảo sát đã sẵn sàng để gửi đi";
+  $("meta").textContent = `${S.topic_label} · ${S.visibility === "public" ? "Công khai (hiện trên trang tìm kiếm)" : "Chỉ ai có link"}` +
+    `${S.anonymous ? " · Ẩn danh" : ""} · ${fmtInt(S.responses)} câu trả lời · Đăng lúc ${fmtDate(S.published_at)}` +
+    (S.closed_at ? ` · Đóng lúc ${fmtDate(S.closed_at)}` : S.closes_at ? ` · Tự đóng lúc ${fmtDate(S.closes_at)}` : "") + (S.hidden ? " · Bị quản trị viên ẩn khỏi trang tìm kiếm" : "");
+  $("howTo").innerHTML = S.status === "closed" ? "Khảo sát không còn nhận câu trả lời. Bạn vẫn xem và phân tích được kết quả."
+    : `Gửi link qua email, Zalo, nhóm chat nội bộ hoặc in mã QR dán ở văn phòng. Người trả lời cần <b>đăng nhập</b> và mỗi người chỉ trả lời <b>một lần</b>.` +
+      (S.anonymous ? " Khảo sát <b>ẩn danh</b>: bạn sẽ không thấy tên hay email của họ." : " Bạn sẽ thấy tên và email người trả lời.");
+  $("btnResults").href = `/results?id=${S.id}`;
+  $("btnCSV").href = `/api/surveys/${S.id}/export`;
+  $("btnClose").classList.toggle("hidden", S.status !== "published");
+  document.querySelectorAll(".owner").forEach(el => el.classList.toggle("hidden", !S.is_owner));
+  $("adminNote").classList.toggle("hidden", S.is_owner);
+  $("versions").innerHTML = S.versions.length > 1 ? "Các phiên bản: " + S.versions.map(v =>
+    v.id === S.id ? `<b>v${v.version}</b>` : `<a href="${v.status === "draft" ? `/edit?id=${v.id}` : `/share?id=${v.id}`}">v${v.version}</a>`
+    + ` <span class="muted">(${STATUS_LABEL[v.status]}${v.status === "draft" ? "" : `, ${v.n} trả lời`})</span>`).join(" · ") : "";
+  renderDeadline();
+  if (typeof qrcode === "undefined") { $("qrErr").classList.remove("hidden"); $("qrDownload").classList.add("hidden"); }
+  else { drawQR($("qrCanvas"), link); $("qrDownload").href = $("qrCanvas").toDataURL("image/png"); }
+}
+
+function renderDeadline() {
+  const successorLive = !!S.successor_id && S.versions.find(v => v.id === S.successor_id)?.status !== "draft";
+  $("dlOpen").classList.toggle("hidden", S.status !== "published");
+  $("dlClosed").classList.toggle("hidden", S.status !== "closed" || successorLive);
+  $("deadlineCard").classList.toggle("hidden", S.status === "closed" && successorLive);
+  const min = toLocalInput(Date.now() / 1000 + 3600);
+  $("dlInput").min = min; $("dlReopen").min = min;
+  if (S.status === "published") {
+    $("dlState").innerHTML = S.closes_at ? `⏰ Khảo sát sẽ tự đóng lúc <b>${fmtDate(S.closes_at)}</b> (${fmtLeft(S.closes_at)}).` : "Chưa đặt hạn chót: khảo sát nhận trả lời cho đến khi bạn đóng.";
+    $("dlInput").value = S.closes_at ? toLocalInput(S.closes_at) : "";
+    $("btnDlClear").classList.toggle("hidden", !S.closes_at);
+  } else {
+    $("dlClosedState").textContent = `Khảo sát đã đóng lúc ${fmtDate(S.closed_at)}. Bạn có thể mở lại để nhận thêm câu trả lời (giữ nguyên các câu trả lời cũ).`;
+  }
+}
+async function setDeadline(closes_at) {
+  $("dlErr").textContent = "";
+  try { await api(`/api/surveys/${id}/deadline`, { closes_at }); S = await api(`/api/surveys/${id}`); render(); }
+  catch (e) { $("dlErr").textContent = e.message; }
+}
+$("btnDl").onclick = () => {
+  if (!$("dlInput").value) { $("dlErr").textContent = "Hãy chọn ngày giờ đóng."; return; }
+  busy($("btnDl"), "Đang lưu…", () => setDeadline(fromLocalInput($("dlInput").value)));
+};
+$("btnDlClear").onclick = () => busy($("btnDlClear"), "Đang lưu…", () => setDeadline(null));
+$("btnReopen").onclick = () => busy($("btnReopen"), "Đang mở…", async () => {
+  $("dlErr").textContent = "";
+  try { await api(`/api/surveys/${id}/reopen`, { closes_at: fromLocalInput($("dlReopen").value) }); location.reload(); }
+  catch (e) { $("dlErr").textContent = e.message; }
+});
+
+$("btnCopy").onclick = () => copyText($("btnCopy"), $("link").value);
+
+$("btnClose").onclick = async () => {
+  if (!confirm("Đóng khảo sát? Sau khi đóng sẽ không nhận thêm câu trả lời (vẫn xem và phân tích được).")) return;
+  try { await api(`/api/surveys/${id}/close`, {}); location.reload(); } catch (e) { $("err").textContent = e.message; }
+};
+
+$("btnRevise").onclick = () => busy($("btnRevise"), "Đang tạo…", async () => {
+  if (!confirm("Tạo phiên bản mới từ nội dung khảo sát này?\n\n• Bản mới là bản nháp, bắt đầu lại từ 0 câu trả lời, có link mới.\n" +
+    "• Bản hiện tại giữ nguyên dữ liệu và tự động đóng khi bạn đăng bản mới.")) return;
+  try { const r = await api(`/api/surveys/${id}/revise`, {}); location.href = `/edit?id=${r.id}`; } catch (e) { $("err").textContent = e.message; }
+});
+
+$("btnDelete").onclick = async () => {
+  if (!confirm(`Xóa khảo sát "${S.title}" cùng toàn bộ ${S.responses} câu trả lời? Không thể hoàn tác.`)) return;
+  try { await api(`/api/surveys/${id}/delete`, {}); location.href = S.is_owner ? "/dashboard" : "/admin"; } catch (e) { $("err").textContent = e.message; }
+};
+
+(async () => {
+  await initPage({ active: "dashboard", requireLogin: true });
+  try {
+    S = await api(`/api/surveys/${id}`);
+    surveyBar(S, 1);
+    if (qs("published")) $("pubNote").classList.remove("hidden");
+    render();
+  } catch (e) {
+    document.querySelector("main").innerHTML = `<div class="card empty">${esc(e.message)}<br><a href="/dashboard">← Về khảo sát của tôi</a></div>`;
+  }
+})();
+</script>
+</body>
+</html>

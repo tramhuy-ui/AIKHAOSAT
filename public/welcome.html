@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chào mừng – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="au">
+  <section class="ac" style="text-align:left">
+    <div class="row" style="gap:.9rem;margin-bottom:1rem"><span class="avt" id="avt" style="width:52px;height:52px;font-size:1.1rem"></span>
+      <div><h1 style="text-align:left;margin:0;font-size:1.5rem" id="hello">Chào mừng!</h1><span class="muted" id="email"></span></div></div>
+    <p>Vui lòng xem lại điều khoản của chúng tôi để tiếp tục.</p>
+    <label class="check" style="font-weight:400;align-items:flex-start"><input type="checkbox" id="c1" style="margin-top:.2rem">
+      <span>Tôi đồng ý với <a href="/terms" target="_blank">Điều khoản sử dụng</a> và <a href="/privacy" target="_blank">Chính sách quyền riêng tư</a>.</span></label>
+    <p class="notice">Khi bạn trả lời một khảo sát <b>không</b> ẩn danh, người tạo khảo sát sẽ thấy họ tên và email của bạn.</p>
+    <div class="err" id="err"></div>
+    <button class="bt" id="btn" disabled>Tiếp tục</button>
+    <p class="tm"><a href="#" id="decline">Không đồng ý và đăng xuất</a></p>
+  </section>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+(async () => {
+  await initPage({ requireLogin: true });
+  const next = safeNext(qs("next"));
+  if (!ME.needs_terms) return location.replace(next);
+  $("avt").innerHTML = avatar(ME);
+  $("hello").textContent = `Chào mừng, ${ME.name}!`;
+  $("email").textContent = ME.email;
+  $("c1").onchange = () => { $("btn").disabled = !$("c1").checked; };
+  $("btn").onclick = () => busy($("btn"), "Đang lưu…", async () => {
+    try { await api("/api/me/terms", { accept: true }); location.href = next; } catch (e) { $("err").textContent = e.message; }
+  });
+  $("decline").onclick = async (e) => { e.preventDefault(); await api("/api/logout", {}).catch(() => {}); location.href = "/"; };
+})();
+</script>
+</body>
+</html>

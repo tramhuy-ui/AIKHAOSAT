@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Báo cáo kết quả khảo sát – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap">
+  <div class="card printbar noprint">
+    <div><b>Báo cáo kết quả khảo sát</b>
+      <p class="muted" style="margin:.2rem 0 0">Bấm <b>In / Lưu PDF</b>, rồi ở mục máy in chọn <b>“Lưu thành PDF”</b> (Save as PDF) để tải file về.</p></div>
+    <div class="row"><button id="btnPrint">🖨 In / Lưu PDF</button><a class="btn ghost" id="back">← Quay lại kết quả</a></div>
+  </div>
+  <div class="err" id="err"></div>
+  <article id="doc" class="pdoc"></article>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+const id = qs("id");
+const MAX_QUOTES = 20; // cau hoi mo: chi in toi da 20 y kien moi nhat
+$("btnPrint").onclick = () => window.print();
+$("back").href = `/results?id=${id}`;
+
+(async () => {
+  await initPage({ active: "dashboard", requireLogin: true });
+  try {
+    const [S, R] = await Promise.all([api(`/api/surveys/${id}`), api(`/api/surveys/${id}/results`)]);
+    document.title = `Báo cáo – ${S.title}`;
+    const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+    let html = `<header class="pcover">
+      <div class="pbrand">KhảoSát AI · Báo cáo kết quả khảo sát</div>
+      <h1>${esc(S.title)}</h1>${S.description ? `<p>${esc(S.description)}</p>` : ""}
+      <table class="pmeta">${row("Chủ đề", esc(S.topic_label))}${row("Trạng thái", STATUS_LABEL[S.status])}
+        ${row("Đăng lúc", fmtDate(S.published_at))}${S.closed_at ? row("Đóng lúc", fmtDate(S.closed_at)) : S.closes_at ? row("Hạn chót", fmtDate(S.closes_at)) : ""}
+        ${row("Số câu trả lời", fmtInt(R.total))}${row("Thời gian làm bài TB", R.avg_duration ? fmtDuration(R.avg_duration) : "–")}
+        ${row("Hình thức", S.anonymous ? "Ẩn danh (không có tên, email người trả lời)" : "Có danh tính người trả lời")}
+        ${S.version > 1 ? row("Phiên bản", S.version) : ""}${row("Ngày xuất báo cáo", fmtDate(Date.now() / 1000))}</table>
+    </header>`;
+    html += `<h2>1. Kết quả từng câu hỏi</h2>`;
+    html += R.total ? R.stats.map((st, i) => {
+      let body;
+      if (st.texts) {
+        const t = st.texts.slice(0, MAX_QUOTES);
+        body = t.length ? `<div class="texts">${t.map(x => `<div class="quote">“${esc(x)}”</div>`).join("")}</div>` +
+          (st.texts.length > t.length ? `<p class="muted">… và ${st.texts.length - t.length} ý kiến khác (xem đầy đủ trên web hoặc file CSV).</p>` : "") : `<p class="muted">Chưa có ý kiến.</p>`;
+      } else body = renderStat(st, "h");
+      return `<section class="qc"><div class="qh"><small>Câu ${i + 1} · ${TYPE_LABEL[st.type]} · ${st.answered} phản hồi</small></div><h3>${esc(st.question)}</h3>${body}</section>`;
+    }).join("") : `<p class="muted">Chưa có câu trả lời nào.</p>`;
+    html += `<h2 class="pbreak">2. Phân tích bằng AI</h2>`;
+    if (S.analysis) {
+      html += `<div id="ai"></div>`;
+      $("doc").innerHTML = html;
+      renderReport($("ai"), S.analysis);
+      if (S.analysis.n !== R.total) $("ai").insertAdjacentHTML("afterbegin", `<div class="notice warn">Bản phân tích được tạo khi có ${S.analysis.n} câu trả lời; hiện có ${R.total}. Hãy phân tích lại trên web để cập nhật.</div>`);
+    } else {
+      $("doc").innerHTML = html + `<p class="muted">Chưa có bản phân tích AI. Vào trang kết quả → tab “✨ Phân tích bằng AI” để tạo, rồi xuất lại báo cáo.</p>`;
+    }
+    $("doc").insertAdjacentHTML("beforeend", `<footer class="pfoot">Báo cáo tạo bởi KhảoSát AI · ${esc(location.host)} · Phân tích AI chỉ mang tính tham khảo.</footer>`);
+  } catch (e) { $("err").textContent = e.message; }
+})();
+</script>
+</body>
+</html>

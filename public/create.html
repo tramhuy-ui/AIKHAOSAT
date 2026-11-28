@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tạo khảo sát – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main>
+  <div id="chooser">
+    <h1 class="big c">Hãy biến câu hỏi của bạn thành hiểu biết sâu sắc.</h1>
+    <div class="modes" role="tablist">
+      <button class="mb" data-mode="idea" id="mIdea"></button>
+      <button class="mb" data-mode="tpl" id="mTpl"></button>
+      <button class="mb" data-mode="scratch" id="mScratch"></button>
+    </div>
+    <div class="err center" id="err"></div>
+
+    <!-- Tu y tuong (AI) -->
+    <section id="pIdea" class="hidden">
+      <div class="ibox">
+        <textarea id="idea" maxlength="1000" placeholder="Mô tả điều bạn muốn tìm hiểu về nhân viên. VD: Tôi muốn biết vì sao nhân viên mới hay nghỉ trong 6 tháng đầu."></textarea>
+        <div class="ifoot">
+          <span class="row" style="gap:.4rem"><span class="muted">Số câu hỏi</span>
+            <select id="count" aria-label="Số câu hỏi"><option>6</option><option selected>8</option><option>10</option><option>12</option></select></span>
+          <button class="go" id="btnIdea" aria-label="Tạo khảo sát bằng AI">→</button>
+        </div>
+      </div>
+      <div class="sugs hidden" id="sugs"></div>
+      <p class="muted center" id="ideaNote" style="margin-top:1rem"></p>
+    </section>
+
+    <!-- Tu mau -->
+    <section id="pTpl" class="hidden">
+      <div class="tplbar">
+        <input type="search" id="tq" placeholder="Tìm mẫu… (không cần gõ dấu)" aria-label="Tìm mẫu">
+        <div class="chips" id="tTopics" style="margin:0"></div>
+      </div>
+      <p class="muted" style="max-width:1100px;margin:.2rem auto 1rem">Mẫu nào cũng <b>ẩn danh</b> sẵn và có câu hỏi phân nhóm (phòng ban, thâm niên, cấp bậc) để so sánh giữa các nhóm. Bạn vẫn sửa được mọi câu trước khi gửi. Dùng mẫu không tốn lượt AI.</p>
+      <div class="tplgrid" id="tplList"></div>
+      <div class="card empty hidden" id="tplEmpty">Không có mẫu nào phù hợp.</div>
+    </section>
+  </div>
+
+  <!-- Man hinh cho AI -->
+  <div class="gen hidden" id="gen">
+    <h1>Đang biến ý tưởng của bạn thành khảo sát…</h1>
+    <p class="muted" id="genStatus">Có thể mất vài giây. Sau đó bạn vẫn chỉnh sửa được mọi câu hỏi.</p>
+    <div class="sk"><i></i><i></i><i></i><i></i><i></i></div>
+  </div>
+</main>
+
+<dialog id="tplDialog">
+  <div class="drh"><span class="badge" id="dTopic"></span><button class="icon" onclick="this.closest('dialog').close()" aria-label="Đóng">✕</button></div>
+  <h2 id="dTitle" style="margin-top:.6rem"></h2>
+  <p class="muted" id="dDesc"></p>
+  <div id="dQuestions" style="max-height:50vh;overflow:auto;margin:.6rem 0"></div>
+  <div class="actions"><button id="dUse">Dùng mẫu này</button><button class="ghost" onclick="this.closest('dialog').close()">Đóng</button></div>
+</dialog>
+
+<script src="/assets/app.js"></script>
+<script>
+// Goi y y tuong nhan su (bam de dien san)
+const IDEAS = [
+  "Tôi muốn biết vì sao nhân viên mới hay nghỉ việc trong 6 tháng đầu.",
+  "Tôi cần hiểu điều gì giữ chân nhân viên giỏi và điều gì có thể khiến họ rời đi.",
+  "Tôi muốn đánh giá mức độ căng thẳng và nguy cơ kiệt sức của đội ngũ kinh doanh.",
+  "Tôi muốn biết nhân viên có hài lòng với chính sách lương thưởng và phúc lợi hiện tại không.",
+  "Tôi cần đánh giá cách các quản lý cấp trung đang dẫn dắt đội nhóm.",
+];
+const norm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+let TPL = [], tTopic = "", picked = null;
+
+function setMode(m) {
+  for (const [k, id] of [["idea", "pIdea"], ["tpl", "pTpl"]]) $(id).classList.toggle("hidden", m !== k);
+  document.querySelectorAll(".mb").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
+  history.replaceState(null, "", m === "idea" ? "/create" : `/create?mode=${m}`);
+  const sb = document.querySelector('.si2[href="/create?mode=tpl"]'), sc = document.querySelector('.si2[href="/create"]');
+  sb?.classList.toggle("on", m === "tpl"); sc?.classList.toggle("on", m !== "tpl");
+  if (m === "tpl" && !TPL.length) loadTemplates();
+}
+
+async function createSurvey(body, btn) {
+  const { id } = await api("/api/surveys", body);
+  location.href = `/edit?id=${id}`;
+}
+
+// ------------------------------------------------------------- tu y tuong ----
+function showSugs(on) {
+  $("sugs").classList.toggle("hidden", !on);
+}
+$("sugs").onmousedown = (e) => {
+  const b = e.target.closest("button[data-i]"); if (!b) return;
+  e.preventDefault();
+  $("idea").value = IDEAS[+b.dataset.i]; showSugs(false); $("idea").focus();
+};
+$("idea").addEventListener("focus", () => showSugs(!$("idea").value.trim()));
+$("idea").addEventListener("input", () => showSugs(!$("idea").value.trim()));
+$("idea").addEventListener("blur", () => setTimeout(() => showSugs(false), 150));
+
+$("btnIdea").onclick = async () => {
+  const purpose = $("idea").value.trim();
+  $("err").textContent = "";
+  if (purpose.length < 5) { $("err").textContent = "Hãy mô tả điều bạn muốn tìm hiểu (ít nhất 5 ký tự)."; $("idea").focus(); return; }
+  $("chooser").classList.add("hidden"); $("gen").classList.remove("hidden");
+  try {
+    const { r } = await aiStep("/api/ai/suggest", { purpose, count: +$("count").value },
+      (msg) => { $("genStatus").textContent = msg; });
+    await createSurvey({ title: r.title, description: r.description, topic: r.topic, purpose, questions: r.questions, anonymous: true });
+  } catch (e) {
+    $("gen").classList.add("hidden"); $("chooser").classList.remove("hidden");
+    $("err").textContent = e.message;
+  }
+};
+
+// ----------------------------------------------------------------- tu mau ----
+async function loadTemplates() {
+  try {
+    TPL = await api("/api/templates");
+    const topics = [...new Map(TPL.map(t => [t.topic, t.topic_label])).entries()];
+    $("tTopics").innerHTML = `<button class="chip active" data-t="">Tất cả (${TPL.length})</button>` +
+      topics.map(([k, v]) => `<button class="chip" data-t="${k}">${esc(v)}</button>`).join("");
+    renderTemplates();
+  } catch (e) { $("err").textContent = e.message; }
+}
+
+function renderTemplates() {
+  const q = norm($("tq").value.trim());
+  const list = TPL.filter(t => (!tTopic || t.topic === tTopic) && (!q || norm(`${t.title} ${t.description}`).includes(q)));
+  $("tplEmpty").classList.toggle("hidden", list.length > 0);
+  $("tplList").innerHTML = list.map(t => `<div class="mcard" data-k="${t.key}">
+    <div class="row"><span class="badge">${esc(t.topic_label)}</span>${t.popular ? '<span class="badge hot">Phổ biến</span>' : ""}</div>
+    <h3>${esc(t.title)}</h3>
+    <p>${esc(t.description)}</p>
+    <div class="meta">${t.count} câu · ~${t.minutes} phút · Ẩn danh${t.used ? ` · Đã dùng ${t.used} lần` : ""}</div>
+    <div class="row"><button class="ol small" data-a="preview">Xem trước</button><button class="small" data-a="use">Dùng mẫu này</button></div>
+  </div>`).join("");
+}
+
+$("tq").addEventListener("input", renderTemplates);
+$("tTopics").onclick = (e) => {
+  const b = e.target.closest(".chip"); if (!b) return;
+  tTopic = b.dataset.t;
+  $("tTopics").querySelectorAll(".chip").forEach(c => c.classList.toggle("active", c === b));
+  renderTemplates();
+};
+
+function useTemplate(key, btn) {
+  return busy(btn, "Đang tạo…", async () => {
+    try { await createSurvey({ template: key }); } catch (e) { $("err").textContent = e.message; $("tplDialog").close(); window.scrollTo(0, 0); }
+  });
+}
+
+$("tplList").onclick = (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const t = TPL.find(x => x.key === b.closest(".mcard").dataset.k);
+  if (b.dataset.a === "use") return useTemplate(t.key, b);
+  picked = t;
+  $("dTopic").textContent = t.topic_label; $("dTitle").textContent = t.title;
+  $("dDesc").textContent = `${t.description} · ${t.count} câu · ~${t.minutes} phút`;
+  $("dQuestions").innerHTML = t.questions.map((q, i) => `<div class="pvq"><b>${i + 1}. ${esc(q.question)}${q.required ? '<span class="req">*</span>' : ""}</b>
+    <span class="muted">${TYPE_LABEL[q.type]}${q.options.length ? ": " + q.options.map(esc).join(" · ") : ""}${q.scale ? `: 1 = ${esc(q.scale[0])}, 5 = ${esc(q.scale[1])}` : ""}</span></div>`).join("");
+  $("tplDialog").showModal();
+};
+$("dUse").onclick = () => useTemplate(picked.key, $("dUse"));
+
+// ------------------------------------------------------------------ khoi dong ----
+(async () => {
+  const tplMode = qs("mode") === "tpl";
+  await initPage({ active: tplMode ? "templates" : "dashboard", requireLogin: true, sidebar: tplMode ? "templates" : "create" });
+  $("mIdea").innerHTML = `${svgI("idea")}Từ ý tưởng (AI)`;
+  $("mTpl").innerHTML = `${svgI("tpl")}Từ mẫu có sẵn`;
+  $("mScratch").innerHTML = `${svgI("pen")}Từ đầu`;
+  $("sugs").innerHTML = `<div class="h">💡 Gợi ý cho khảo sát nhân sự</div>` + IDEAS.map((x, i) => `<button data-i="${i}">${esc(x)}</button>`).join("");
+  document.querySelector(".modes").onclick = (e) => {
+    const b = e.target.closest(".mb"); if (!b) return;
+    if (b.dataset.mode === "scratch") return busy(b, "Đang tạo…", () => createSurvey({}).catch(err => { $("err").textContent = err.message; }));
+    setMode(b.dataset.mode);
+  };
+  api("/api/my/quota").then(q => {
+    const g = q.gen;
+    $("ideaNote").textContent = "AI chỉ gợi ý câu hỏi mẫu, bạn sẽ xem lại và sửa trước khi gửi." +
+      (g.limit === null ? "" : ` Hôm nay bạn còn ${Math.max(0, g.limit - g.used)}/${g.limit} lượt AI gợi ý.`);
+  }).catch(() => {});
+  setMode(qs("mode") === "tpl" ? "tpl" : "idea");
+})();
+</script>
+</body>
+</html>

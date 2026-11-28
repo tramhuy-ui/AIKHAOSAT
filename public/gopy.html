@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gửi góp ý – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap narrow">
+  <div class="card" id="loading"><p class="muted">Đang tải…</p></div>
+
+  <div class="card empty hidden" id="message">
+    <div class="ico" id="msgIcon">!</div>
+    <h2 id="msgTitle"></h2>
+    <p class="muted" id="msgText"></p>
+    <div class="actions" style="justify-content:center" id="msgActions"></div>
+  </div>
+
+  <!-- Link chung: chon hop thu cua phong minh -->
+  <div class="hidden" id="hubView">
+    <div class="card form-card">
+      <span class="badge">Hộp thư góp ý</span>
+      <h1 id="hubTitle"></h1>
+      <p>Chọn hộp thư của <b>phòng ban bạn đang làm việc</b> để gửi góp ý.</p>
+      <div class="notice">🔒 Góp ý được gửi <b>ẩn danh</b>: người nhận không thấy tên hay email của bạn.</div>
+    </div>
+    <div class="hubgrid" id="hubBoxes"></div>
+  </div>
+
+  <!-- Gui thu vao mot hop -->
+  <div class="hidden" id="boxView">
+    <p style="margin:0 0 .6rem"><a id="backHub" class="hidden">← Chọn hộp thư khác</a></p>
+    <div class="card form-card">
+      <span class="badge" id="boxOrg"></span>
+      <h1 id="boxName"></h1>
+      <p id="boxDesc" style="white-space:pre-wrap"></p>
+      <div class="notice">🔒 <b>Ẩn danh với người nhận:</b> người quản lý hộp thư <b>không thấy</b> tên, email hay giờ gửi chính xác của bạn.
+        Bạn cần đăng nhập chỉ để chống spam và để xem lại phản hồi ở trang <a href="/my-feedback">Thư tôi đã gửi</a>.
+        Đừng ghi tên mình vào nội dung nếu muốn giữ ẩn danh.</div>
+    </div>
+    <div class="card" id="loginBox">
+      <p style="margin-top:0">Bạn cần <b>đăng nhập</b> để gửi góp ý.</p>
+      <div class="actions"><a class="btn" id="btnLogin">Đăng nhập</a><a class="btn ol" id="btnRegister">Đăng ký miễn phí</a></div>
+    </div>
+    <div class="notice warn hidden" id="ownerNote">Bạn là người tạo hộp thư này nên không thể tự gửi góp ý. Đây là giao diện nhân viên sẽ thấy.</div>
+    <form class="card hidden" id="form">
+      <label style="margin-top:0">Chủ đề</label>
+      <div class="chips" id="topics" role="radiogroup" aria-label="Chủ đề"></div>
+      <label for="content">Nội dung góp ý</label>
+      <textarea id="content" maxlength="2000" rows="7" placeholder="Bạn muốn góp ý điều gì? Hãy mô tả cụ thể vấn đề và đề xuất của bạn (nếu có)."></textarea>
+      <div class="row" style="justify-content:space-between"><span class="muted" id="counter">0/2000</span><span class="muted" id="limit"></span></div>
+      <div class="actions"><button id="btnSend">Gửi góp ý</button></div>
+      <div class="err" id="err"></div>
+    </form>
+  </div>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+const HUB = qs("h"), BOX = qs("b");
+let TOPIC = "khac";
+
+function message(icon, title, text, actions = "") {
+  $("loading").classList.add("hidden"); $("hubView").classList.add("hidden"); $("boxView").classList.add("hidden");
+  $("msgIcon").textContent = icon; $("msgTitle").textContent = title; $("msgText").textContent = text;
+  $("msgActions").innerHTML = actions;
+  $("message").classList.remove("hidden");
+}
+
+async function showHub() {
+  const h = await api(`/api/fb/hub/${HUB}`);
+  document.title = `Hộp thư góp ý${h.title ? " – " + h.title : ""}`;
+  $("hubTitle").textContent = h.title || "Hộp thư góp ý";
+  $("hubBoxes").innerHTML = h.boxes.length ? h.boxes.map(b => `<a class="${b.status === "open" ? "" : "off"}" href="/gopy?b=${b.id}&h=${HUB}"
+      ${b.status === "open" ? "" : 'aria-disabled="true" tabindex="-1"'}><b>${esc(b.name)}</b>
+      <span class="muted">${b.status === "open" ? esc(b.description || "Gửi góp ý cho phòng này") : "Tạm thời không nhận góp ý"}</span></a>`).join("")
+    : `<div class="card empty">Chưa có hộp thư nào.</div>`;
+  $("loading").classList.add("hidden"); $("hubView").classList.remove("hidden");
+}
+
+async function showBox() {
+  const b = await api(`/api/fb/box/${BOX}`);
+  document.title = `Góp ý: ${b.name}`;
+  $("boxOrg").textContent = b.title ? `Hộp thư góp ý · ${b.title}` : "Hộp thư góp ý";
+  $("boxName").textContent = b.name;
+  $("boxDesc").textContent = b.description;
+  const hub = HUB || b.hub;
+  if (hub) { $("backHub").href = `/gopy?h=${hub}`; $("backHub").classList.remove("hidden"); }
+  if (b.status !== "open") return message("!", "Hộp thư đang đóng", `Hộp thư “${b.name}” tạm thời không nhận góp ý.`,
+    hub ? `<a class="btn ol" href="/gopy?h=${hub}">Chọn hộp thư khác</a>` : "");
+  const here = encodeURIComponent(location.pathname + location.search);
+  $("btnLogin").href = `/login?next=${here}`; $("btnRegister").href = `/register?next=${here}`;
+  $("loginBox").classList.toggle("hidden", b.viewer.logged_in);
+  $("ownerNote").classList.toggle("hidden", !b.viewer.is_owner);
+  if (b.viewer.logged_in) $("form").classList.remove("hidden");
+  $("btnSend").disabled = b.viewer.is_owner;
+  $("topics").innerHTML = Object.entries(b.topics).map(([k, v]) =>
+    `<button type="button" class="chip ${k === TOPIC ? "active" : ""}" role="radio" aria-checked="${k === TOPIC}" data-topic="${k}">${esc(v)}</button>`).join("");
+  $("limit").textContent = b.viewer.logged_in ? `Hôm nay bạn đã gửi ${b.viewer.sent_today}/${b.daily_limit} góp ý` : "";
+  $("loading").classList.add("hidden"); $("boxView").classList.remove("hidden");
+}
+
+$("topics").onclick = (e) => {
+  const c = e.target.closest("[data-topic]"); if (!c) return;
+  TOPIC = c.dataset.topic;
+  document.querySelectorAll("#topics .chip").forEach(x => { x.classList.toggle("active", x === c); x.setAttribute("aria-checked", x === c); });
+};
+$("content").oninput = () => { $("counter").textContent = `${$("content").value.length}/2000`; };
+
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  busy($("btnSend"), "Đang gửi…", async () => {
+    $("err").textContent = "";
+    const content = $("content").value.trim();
+    if (content.length < 10) { $("err").textContent = "Nội dung góp ý cần ít nhất 10 ký tự."; return; }
+    try {
+      await api(`/api/fb/box/${BOX}/letters`, { content, topic: TOPIC });
+      const hub = $("backHub").classList.contains("hidden") ? "" : $("backHub").getAttribute("href");
+      message("✓", "Đã gửi góp ý. Cảm ơn bạn!", "Người nhận sẽ đọc góp ý của bạn mà không biết bạn là ai. Khi họ phản hồi, bạn xem được ở trang “Thư tôi đã gửi”.",
+        `<a class="btn" href="/my-feedback">Xem thư tôi đã gửi</a><a class="btn ol" href="${location.pathname + location.search}">Gửi góp ý khác</a>` +
+        (hub ? `<a class="btn ghost" href="${esc(hub)}">Chọn hộp thư khác</a>` : ""));
+    } catch (err) { $("err").textContent = err.message; }
+  });
+};
+
+(async () => {
+  await initPage({});
+  try {
+    if (/^[a-f0-9]{10}$/.test(BOX || "")) await showBox();
+    else if (/^[a-f0-9]{10}$/.test(HUB || "")) await showHub();
+    else message("!", "Link không hợp lệ", "Hãy kiểm tra lại link hộp thư góp ý bạn nhận được.");
+  } catch (e) {
+    message("!", "Không mở được hộp thư", e.message, `<a class="btn ol" href="/">Về trang chủ</a>`);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đăng ký – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="au">
+  <section class="ac">
+    <h1>Tạo tài khoản</h1>
+    <p class="muted center" style="margin-top:-.8rem">Một tài khoản dùng cho cả việc tạo khảo sát và trả lời khảo sát của người khác.</p>
+    <form id="form">
+      <label for="name">Họ tên</label>
+      <input type="text" id="name" autocomplete="name" required minlength="2" maxlength="80">
+      <label for="email">Email</label>
+      <input type="email" id="email" autocomplete="email" placeholder="ten@congty.com" required>
+      <label for="password">Mật khẩu <small>(ít nhất 8 ký tự)</small></label>
+      <input type="password" id="password" autocomplete="new-password" required minlength="8">
+      <label for="password2">Nhập lại mật khẩu</label>
+      <input type="password" id="password2" autocomplete="new-password" required minlength="8">
+      <p class="notice">Khi bạn trả lời một khảo sát <b>không</b> ẩn danh, người tạo khảo sát sẽ thấy họ tên và email của bạn.</p>
+      <label class="check" style="font-weight:400;font-size:.9rem"><input type="checkbox" id="terms" required>
+        <span>Tôi đồng ý với <a href="/terms" target="_blank">Điều khoản sử dụng</a> và <a href="/privacy" target="_blank">Chính sách quyền riêng tư</a>.</span></label>
+      <button class="bt" id="btn">Đăng ký</button>
+    </form>
+    <div class="err" id="err"></div>
+    <div id="google"></div>
+    <p class="tm">Đã có tài khoản? <a id="toLogin" href="/login">Đăng nhập</a></p>
+  </section>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+(async () => {
+  await initPage({});
+  const next = safeNext(qs("next"));
+  if (ME) return location.replace(next);
+  $("toLogin").href = `/login?next=${encodeURIComponent(next)}`;
+  googleButton($("google"), "Đăng ký bằng Google", next);
+  $("form").onsubmit = (e) => { e.preventDefault(); busy($("btn"), "Đang tạo tài khoản…", async () => {
+    $("err").textContent = "";
+    if ($("password").value !== $("password2").value) { $("err").textContent = "Hai mật khẩu không khớp."; return; }
+    if (!$("terms").checked) { $("err").textContent = "Bạn cần đồng ý với Điều khoản sử dụng và Chính sách quyền riêng tư."; return; }
+    try {
+      await api("/api/register", { name: $("name").value, email: $("email").value, password: $("password").value, accept_terms: true });
+      location.href = next;
+    } catch (err) { $("err").textContent = err.message; }
+  }); };
+})();
+</script>
+</body>
+</html>

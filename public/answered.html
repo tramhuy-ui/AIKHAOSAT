@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Khảo sát đã trả lời – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main>
+  <h1>Khảo sát tôi đã trả lời</h1>
+  <p class="muted">Mỗi khảo sát chỉ trả lời được một lần và không sửa được sau khi gửi.</p>
+  <div class="err" id="err"></div>
+  <div class="card tbl-wrap">
+    <table>
+      <thead><tr><th>Khảo sát</th><th>Người tạo</th><th>Trạng thái</th><th>Thời gian trả lời</th></tr></thead>
+      <tbody id="list"></tbody>
+    </table>
+    <div class="empty hidden" id="empty"><div class="ico">✓</div><p>Bạn chưa trả lời khảo sát nào.</p><a class="btn" href="/">Tìm khảo sát</a></div>
+  </div>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+(async () => {
+  await initPage({ active: "answered", requireLogin: true, sidebar: "answered" });
+  try {
+    const items = await api("/api/my/answered");
+    $("empty").classList.toggle("hidden", items.length > 0);
+    $("list").innerHTML = items.map(s => `<tr><td><a href="/s/${s.id}">${esc(s.title)}</a></td><td>${esc(s.owner_name)}</td>
+      <td>${statusBadge(s.status)}</td><td class="muted">${fmtDate(s.created)}</td></tr>`).join("");
+  } catch (e) { $("err").textContent = e.message; }
+})();
+</script>
+</body>
+</html>
