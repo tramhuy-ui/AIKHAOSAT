@@ -65,6 +65,22 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (key TEXT NOT NULL, ts INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_hits ON hits (key, ts)`,
   `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS file_analyses (
+     id TEXT PRIMARY KEY,
+     owner_id INTEGER NOT NULL,
+     title TEXT NOT NULL DEFAULT '',
+     filename TEXT NOT NULL DEFAULT '',
+     topic TEXT NOT NULL DEFAULT 'khac',
+     purpose TEXT NOT NULL DEFAULT '',
+     decision TEXT NOT NULL DEFAULT '',
+     questions TEXT NOT NULL,                  -- cau hoi suy ra tu cac cot cua file (kem nhom "Phan A...")
+     responses TEXT NOT NULL,                  -- cau tra loi da chuan hoa (khong co ten/email)
+     notes TEXT NOT NULL DEFAULT '[]',         -- cot bi bo qua / ghi chu khi doc file
+     n INTEGER NOT NULL,
+     data TEXT,                                -- ket qua phan tich AI gan nhat
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_file_analyses_owner ON file_analyses (owner_id)`,
   // ---- Hop thu gop y: HR tao hop thu (moi phong ban 1 hop), nhan vien gui thu an danh ----
   `CREATE TABLE IF NOT EXISTS fb_boxes (
      id TEXT PRIMARY KEY,
