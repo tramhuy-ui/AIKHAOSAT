@@ -15,7 +15,7 @@ QUOTA_ANA = "5"
 [[d1_databases]]
 binding = "DB"
 database_name = "khaosat-db"
-database_id = "01dc2251-be45-4581-bafe-0c49bff215d9"
+database_id = "1377bd2c-afac-4dd0-80ed-e9af8da43d68"
 
 # Secrets (KHONG ghi vao file nay), dat bang lenh: npx wrangler pages secret put <TEN> --project-name khaosat-ai
 #   GROQ_API_KEY  : key Groq
