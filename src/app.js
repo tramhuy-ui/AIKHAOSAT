@@ -4,9 +4,11 @@ import { HttpError, json, readJson, now, randomHex, sha256, vnDay } from "./http
 import { ensureSchema } from "./db.js";
 import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usernameEmail, createSession, sessionCookie,
   currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit } from "./auth.js";
-import { TOPICS, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
+import { TOPICS, CHOICE_TYPES, NUMERIC_TYPES, isHrTopic, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
 import { config, listModels, LLMError, WaitSignal } from "./llm.js";
-import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
+import { suggestQuestions, computeStats, computeSections, analyzeOpenText, summarize } from "./survey.js";
+import { cleanText, surveyFromText, IMPORT_MIN_CHARS } from "./importer.js";
+import { parseResultFile, TYPE_LABELS } from "./resultfile.js";
 import { TEMPLATES } from "./templates.js";
 import { googleEnabled, googleStart, googleCallback, redirect } from "./google.js";
 import { handleFeedback } from "./feedback.js";
@@ -125,6 +127,62 @@ async function runStep(db, run, user, fn) {
     throw e;
   }
 }
+
+// Mot buoc phan tich AI (nhom chu de / tom tat) dung chung cho khao sat tren he thong va file ket qua Excel.
+// subject = { id, title, description, purpose, decision, topic, questions }; save(analysis) luu ket qua tom tat.
+async function analysisStep({ db, cfg, llm, user, action, b, subject, responses, save }) {
+  const run = await checkRun(db, b.run, subject, user);
+  const purpose = subject.purpose || `${subject.title}. ${subject.description}`.trim();
+
+  if (action === "themes") {
+    const q = subject.questions.find(q => q.id === b.qid && q.type === "open_text");
+    if (!q) throw new HttpError(400, "Câu hỏi mở không hợp lệ.");
+    const texts = computeStats([q], responses)[0].texts;
+    if (!texts.length) return json({ themes: [], no_content: 0, usage: { tokens: 0, calls: 0 } });
+    const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage }, llm, purpose, q.question, texts));
+    return json({ ...result, usage });
+  }
+
+  if (action === "summary") {
+    const seg = b.segment || null;
+    if (seg && !subject.questions.some(q => q.id === seg && (q.type === "single_choice" || q.type === "dropdown"))) {
+      throw new HttpError(400, "Câu hỏi dùng để so sánh nhóm không hợp lệ.");
+    }
+    const decision = String(b.decision ?? subject.decision ?? "").trim().slice(0, 500);
+    const { result: analysis, usage } = await runStep(db, run, user,
+      (usage) => summarize({ db, cfg, usage }, llm, subject, responses, b.themes || {}, decision, seg));
+    const prev = b.usage || {};
+    analysis.usage = {
+      tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0),
+      waited: Math.max(0, parseFloat(prev.waited) || 0), seconds: Math.max(0, parseFloat(prev.seconds) || 0),
+    };
+    await save(analysis);
+    return json(analysis);
+  }
+  throw new HttpError(404, "Không tìm thấy.");
+}
+
+// ---------------------------------------------------- phan tich file Excel ----
+const MAX_ANALYSES = 20;           // so file phan tich toi da moi nguoi (xoa bot de them)
+const MAX_UPLOAD = 3 * 1024 * 1024; // do lon JSON gui len (da ma hoa tu dien)
+const MAX_STORED = 1_800_000;       // gioi han 1 dong D1 ~2 MB
+
+async function loadAnalysis(db, id, user) {
+  const a = /^[a-f0-9]{10}$/.test(id || "") ? await db.prepare("SELECT * FROM file_analyses WHERE id = ? AND owner_id = ?").bind(id, user.id).first() : null;
+  if (!a) throw new HttpError(404, "Không tìm thấy bản phân tích.");
+  a.questions = JSON.parse(a.questions);
+  const notes = JSON.parse(a.notes || "{}");
+  a.notes = { skipped: notes.skipped || [], notes: notes.notes || [] };
+  return a;
+}
+
+const metaFrom = (b, fallback = {}) => ({
+  title: String(b.title ?? fallback.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
+  topic: TOPICS[b.topic ?? fallback.topic] ? (b.topic ?? fallback.topic) : "khac",
+  purpose: String(b.purpose ?? fallback.purpose ?? "").replace(/\s+/g, " ").trim().slice(0, 1000),
+  decision: String(b.decision ?? fallback.decision ?? "").replace(/\s+/g, " ").trim().slice(0, 500),
+});
+const baseName = (f) => String(f || "").replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "").trim().slice(0, 120);
 
 // ---------------------------------------------------------- tien ich ----
 const publicUser = (u, extra = {}) => (u ? { id: u.id, name: u.name, email: u.email, username: u.username, role: u.role,
@@ -425,6 +483,93 @@ async function route(request, env) {
     return json({ id });
   }
 
+  // ---- Tao khao sat tu file (Word / PDF / txt / Excel): trinh duyet doc file thanh van ban, AI chuyen thanh khao sat nhap ----
+  if (path === "/api/surveys/import" && method === "POST") {
+    await assertQuota(db, env, user, "gen");
+    const b = await readJson(request, 200 * 1024);
+    const { text, truncated } = cleanText(b.text);
+    if (text.length < IMPORT_MIN_CHARS) throw new HttpError(400, "Không đọc được nội dung từ file này (file trống hoặc là ảnh scan). Hãy dùng file có chữ.");
+    const usage = { tokens: 0, calls: 0 };
+    const out = await surveyFromText({ db, cfg, usage }, llm, { text, filename: b.filename });
+    const meta = validateMeta({ title: out.title || baseName(b.filename) || "Khảo sát từ file", description: out.description, topic: out.topic,
+      purpose: out.purpose, questions: out.questions, anonymous: isHrTopic(out.topic) });
+    const id = randomHex(5);
+    await db.prepare(`INSERT INTO surveys (id, owner_id, title, description, topic, anonymous, purpose, questions, search_text, root_id, created, updated)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, user.id, meta.title, meta.description, meta.topic, meta.anonymous, meta.purpose, JSON.stringify(meta.questions),
+        searchNorm(`${meta.title} ${meta.description}`), id, now(), now()).run();
+    await addUsage(db, user.id, "gen", 1, usage.tokens);
+    return json({ id, title: meta.title, questions: meta.questions.length, truncated, truncated_questions: out.truncatedQuestions, quota: await quotaInfo(db, env, user) });
+  }
+
+  // ---- Phan tich ket qua: chi nhan file Excel dung mau (xuat tu Google Bieu mau) ----
+  if (path === "/api/analysis" && method === "GET") {
+    const { results } = await db.prepare(
+      `SELECT id, title, filename, topic, n, questions, created, updated, data IS NOT NULL AS analyzed
+       FROM file_analyses WHERE owner_id = ? ORDER BY updated DESC LIMIT ${MAX_ANALYSES}`).bind(user.id).all();
+    return json({ max: MAX_ANALYSES, items: results.map(({ questions, ...r }) => ({ ...r, analyzed: !!r.analyzed, topic_label: topicLabel(r.topic),
+      questions: JSON.parse(questions).length })) });
+  }
+
+  if (path === "/api/analysis" && method === "POST") {
+    const rl = `an:${user.id}`;
+    await limit(db, rl, 30, 3600, "Bạn tải file lên quá nhiều lần. Vui lòng thử lại sau.");
+    const have = (await db.prepare("SELECT COUNT(*) AS n FROM file_analyses WHERE owner_id = ?").bind(user.id).first()).n;
+    if (have >= MAX_ANALYSES) throw new HttpError(409, `Bạn đã lưu ${MAX_ANALYSES} bản phân tích. Hãy xóa bớt trước khi tải thêm.`);
+    const b = await readJson(request, MAX_UPLOAD);
+    const parsed = parseResultFile(b);
+    const responses = JSON.stringify(parsed.responses);
+    if (responses.length > MAX_STORED) throw new HttpError(413, "Dữ liệu trong file quá lớn. Hãy giảm số dòng hoặc bớt các câu trả lời quá dài.");
+    const meta = metaFrom(b, { title: baseName(b.filename) || "Phân tích kết quả" });
+    const id = randomHex(5);
+    await db.prepare(`INSERT INTO file_analyses (id, owner_id, title, filename, topic, purpose, decision, questions, responses, notes, n, created, updated)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, user.id, meta.title, baseName(b.filename), meta.topic, meta.purpose, meta.decision, JSON.stringify(parsed.questions), responses,
+        JSON.stringify({ skipped: parsed.skipped, notes: parsed.notes }), parsed.responses.length, now(), now()).run();
+    await addHit(db, rl);
+    return json({ id });
+  }
+
+  m = /^\/api\/analysis\/([a-f0-9]{10})(?:\/(start|themes|summary|delete))?$/.exec(path);
+  if (m) {
+    const [, id, action = ""] = m;
+    const a = await loadAnalysis(db, id, user);
+
+    if (!action && method === "GET") {
+      const responses = JSON.parse(a.responses);
+      const stats = computeStats(a.questions, responses).map(st => (st.texts ? { ...st, texts: st.texts.slice(-30).reverse() } : st));
+      return json({ id, title: a.title, filename: a.filename, topic: a.topic, topic_label: topicLabel(a.topic), purpose: a.purpose, decision: a.decision,
+        n: responses.length, created: a.created, updated: a.updated, skipped: a.notes.skipped, notes: a.notes.notes,
+        questions: a.questions.map(q => ({ id: q.id, question: q.question, group: q.group, type: q.type, type_label: TYPE_LABELS[q.type], options: q.options.length })),
+        stats, sections: computeSections(a.questions, stats), analysis: a.data ? JSON.parse(a.data) : null });
+    }
+    if (method !== "POST") throw new HttpError(405, "Phương thức không hỗ trợ.");
+
+    if (action === "delete") {
+      await db.batch([db.prepare("DELETE FROM analysis_runs WHERE survey_id = ?").bind(id), db.prepare("DELETE FROM file_analyses WHERE id = ?").bind(id)]);
+      return json({ ok: true });
+    }
+
+    const b = await readJson(request);
+    if (action === "start") {
+      const meta = metaFrom(b, a);
+      await assertQuota(db, env, user, "ana");
+      const run = randomHex(8);
+      await db.batch([
+        db.prepare("UPDATE file_analyses SET title = ?, topic = ?, purpose = ?, decision = ?, updated = ? WHERE id = ?").bind(meta.title, meta.topic, meta.purpose, meta.decision, now(), id),
+        db.prepare("INSERT INTO analysis_runs (id, survey_id, user_id, created) VALUES (?, ?, ?, ?)").bind(run, id, user.id, now()),
+        db.prepare("DELETE FROM analysis_runs WHERE created < ?").bind(now() - 86400),
+      ]);
+      await addUsage(db, user.id, "ana", 1, 0);
+      return json({ run, open_questions: a.questions.filter(q => q.type === "open_text").map(q => q.id), quota: await quotaInfo(db, env, user) });
+    }
+
+    // themes | summary
+    const subject = { id, title: a.title, description: "", purpose: a.purpose, decision: a.decision, topic: a.topic, questions: a.questions };
+    return analysisStep({ db, cfg, llm, user, action, b, subject, responses: JSON.parse(a.responses),
+      save: (analysis) => db.prepare("UPDATE file_analyses SET data = ?, updated = ? WHERE id = ?").bind(JSON.stringify(analysis), now(), id).run() });
+  }
+
   m = /^\/api\/surveys\/([a-f0-9]{10})(?:\/([a-z/]+))?$/.exec(path);
   if (m) {
     const [, id, action = ""] = m;
@@ -588,37 +733,11 @@ async function route(request, env) {
         return json({ run, open_questions: s.questions.filter(q => q.type === "open_text").map(q => q.id), quota: await quotaInfo(db, env, user) });
       }
 
-      const run = await checkRun(db, b.run, s, user);
-      const responses = await getResponses(db, id);
-      const purpose = s.purpose || `${s.title}. ${s.description}`.trim();
-
-      if (action === "analyze/themes") {
-        const q = s.questions.find(q => q.id === b.qid && q.type === "open_text");
-        if (!q) throw new HttpError(400, "Câu hỏi mở không hợp lệ.");
-        const texts = computeStats([q], responses)[0].texts;
-        if (!texts.length) return json({ themes: [], no_content: 0, usage: { tokens: 0, calls: 0 } });
-        const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage }, llm, purpose, q.question, texts));
-        return json({ ...result, usage });
-      }
-
-      if (action === "analyze/summary") {
-        const seg = b.segment || null;
-        if (seg && !s.questions.some(q => q.id === seg && (q.type === "single_choice" || q.type === "dropdown"))) {
-          throw new HttpError(400, "Câu hỏi dùng để so sánh nhóm không hợp lệ.");
-        }
-        const decision = String(b.decision ?? s.decision ?? "").trim().slice(0, 500);
-        const { result: analysis, usage } = await runStep(db, run, user,
-          (usage) => summarize({ db, cfg, usage }, llm, s, responses, b.themes || {}, decision, seg));
-        const prev = b.usage || {};
-        analysis.usage = {
-          tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0),
-          waited: Math.max(0, parseFloat(prev.waited) || 0), seconds: Math.max(0, parseFloat(prev.seconds) || 0),
-        };
-        await db.prepare(`INSERT INTO analyses (survey_id, data, created) VALUES (?, ?, ?)
+      const step = action.slice("analyze/".length);
+      return analysisStep({ db, cfg, llm, user, action: step, b, subject: s, responses: await getResponses(db, id),
+        save: (analysis) => db.prepare(`INSERT INTO analyses (survey_id, data, created) VALUES (?, ?, ?)
                           ON CONFLICT (survey_id) DO UPDATE SET data = excluded.data, created = excluded.created`)
-          .bind(id, JSON.stringify(analysis), now()).run();
-        return json(analysis);
-      }
+          .bind(id, JSON.stringify(analysis), now()).run() });
     }
     throw new HttpError(404, "Không tìm thấy.");
   }
